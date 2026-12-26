@@ -29,14 +29,14 @@
         const rows = unitList(unit).map((u) => Object.assign({ u }, F.pnl({ from, to, unitId: u.id })));
         const inc = sumBy(p.inc, (x) => x.categoryId || '').sort((a, b) => b.value - a.value);
         const exp = sumBy(p.exp, (x) => x.categoryId || '').sort((a, b) => b.value - a.value);
-        const months = monthsBetween(from, to);
+        const months = monthsBetween(from || p.inc.concat(p.exp).map(x=>x.date).sort()[0], to || p.inc.concat(p.exp).map(x=>x.date).sort().at(-1));
         return h('div',
           h('div.kpis.sm', ui.kpi('درآمد', LD.money(p.income)), ui.kpi('هزینه', LD.money(p.expense)), ui.kpi('سود خالص', LD.money(p.net), null, p.net >= 0 ? 'good' : 'bad'), ui.kpi('حاشیه سود', p.income ? LD.pct(p.net / p.income) : '—')),
           unit === 'all' ? sec('به تفکیک واحد', ui.table({ rows, cols: [
             { label: 'واحد', get: (r) => r.u.name }, { label: 'درآمد', num: true, get: (r) => LD.money(r.income) }, { label: 'هزینه', num: true, get: (r) => LD.money(r.expense) },
             { label: 'سود', num: true, get: (r) => h('span.amt.' + (r.net >= 0 ? 'pos' : 'neg'), LD.money(r.net)) }, { label: 'سهم از درآمد کل', num: true, get: (r) => p.income ? LD.pct(r.income / p.income) : '—' },
           ], footer: { 'واحد': 'جمع', 'درآمد': LD.money(p.income), 'هزینه': LD.money(p.expense), 'سود': LD.money(p.net) } })) : null,
-          months.length > 1 ? sec('روند ماهانه', chartBox((b) => { const m = F.monthly({ unitId: unit }, months); LD.chart.bars(b, { labels: m.map((x) => x.label), series: [{ name: 'درآمد', values: m.map((x) => x.income), color: 'var(--s1)' }, { name: 'هزینه', values: m.map((x) => x.expense), color: 'var(--s2)' }] }); })) : null,
+          months.length > 1 ? sec('روند ماهانه', chartBox((b) => { const m = F.monthly({ from, to, unitId: unit }, months); LD.chart.bars(b, { labels: m.map((x) => x.label), series: [{ name: 'درآمد', values: m.map((x) => x.income), color: 'var(--s1)' }, { name: 'هزینه', values: m.map((x) => x.expense), color: 'var(--s2)' }] }); })) : null,
           h('div.grid2',
             sec('درآمد به تفکیک دسته', catTable(inc, p.income)),
             sec('هزینه به تفکیک دسته', catTable(exp, p.expense))));
@@ -46,30 +46,18 @@
       title: 'جریان نقدی و پیش‌بینی', desc: 'ورود و خروج پول ۶ ماه گذشته و پیش‌بینی ۳ ماه آینده بر اساس چک‌ها و اقساط',
       run({ unit }) {
         const past = F.monthly({ unitId: unit }, J.lastMonths(6));
-        const avgNet = LD.sum(past.slice(-3), (x) => x.net) / 3;
-        const d = LD.state.data, today = LD.todayISO();
-        const next = [1, 2, 3].map((i) => J.monthKey(J.addMonths(today, i - 1)));
-        const fut = next.map((k) => {
-          const [y, m] = k.split('-').map(Number), [a, b] = J.monthRange(y, m);
-          const inUnit = (x) => unit === 'all' || x.unitId === unit;
-          const chIn = LD.sum(d.cheques.filter((c) => inUnit(c) && c.status === 'pending' && c.direction === 'in' && c.dueDate >= a && c.dueDate <= b), (c) => c.amount);
-          const chOut = LD.sum(d.cheques.filter((c) => inUnit(c) && c.status === 'pending' && c.direction === 'out' && c.dueDate >= a && c.dueDate <= b), (c) => c.amount);
-          let loans = 0;
-          for (const l of d.loans) if (!l.closed && inUnit(l)) { const info = F.loanInfo(l); for (let j = 0; j < info.left; j++) { const due = J.addMonths(l.firstDue, (Number(l.paidCount) || 0) + j); if (due >= a && due <= b) loans += Number(l.installment) || 0; } }
-          return { label: J.monthLabel(k), chIn, chOut, loans, base: avgNet, net: avgNet + chIn - chOut - loans };
-        });
+        const forecast = F.cashForecast(unit), avgNet = forecast.avg, fut = forecast.months;
         const cash = F.accountsTotal(unit);
-        let run = cash;
         return h('div',
-          h('div.kpis.sm', ui.kpi('موجودی فعلی حساب‌ها', LD.money(cash)), ui.kpi('میانگین خالص ماهانه (۳ ماه اخیر)', LD.money(avgNet), null, avgNet >= 0 ? 'good' : 'bad')),
+          h('div.kpis.sm', ui.kpi('موجودی فعلی حساب‌ها', LD.money(cash)), ui.kpi('میانگین جریان عادی (۳ ماه کامل قبل)', LD.money(avgNet), null, avgNet >= 0 ? 'good' : 'bad')),
           sec('۶ ماه گذشته', chartBox((b) => LD.chart.bars(b, { labels: past.map((x) => x.label), series: [{ name: 'خالص ماهانه', values: past.map((x) => x.net), color: 'var(--s1)' }] })),
             ui.table({ rows: past, cols: [{ label: 'ماه', get: (x) => x.label }, { label: 'ورودی', num: true, get: (x) => LD.money(x.income) }, { label: 'خروجی', num: true, get: (x) => LD.money(x.expense) }, { label: 'خالص', num: true, get: (x) => h('span.amt.' + (x.net >= 0 ? 'pos' : 'neg'), LD.money(x.net)) }] })),
           sec('پیش‌بینی ۳ ماه آینده', ui.table({ rows: fut, cols: [
             { label: 'ماه', get: (x) => x.label }, { label: 'روند عادی', num: true, get: (x) => LD.money(x.base) },
             { label: 'چک دریافتی', num: true, get: (x) => LD.money(x.chIn) }, { label: 'چک پرداختی', num: true, get: (x) => LD.money(-x.chOut) },
             { label: 'اقساط', num: true, get: (x) => LD.money(-x.loans) }, { label: 'خالص پیش‌بینی', num: true, get: (x) => h('b.amt.' + (x.net >= 0 ? 'pos' : 'neg'), LD.money(x.net)) },
-            { label: 'موجودی پایان ماه', num: true, get: (x) => { run += x.net; return h('span.amt.' + (run >= 0 ? 'neu' : 'neg'), LD.money(run)); } },
-          ] }), h('p.muted.small', 'روند عادی = میانگین سود خالص ۳ ماه اخیر. چک‌ها و اقساط ثبت‌شده به آن اضافه/کم شده‌اند.')));
+            { label: 'موجودی پایان ماه', num: true, get: (x) => h('span.amt.' + (x.closing >= 0 ? 'neu' : 'neg'), LD.money(x.closing)) },
+          ] }), h('p.muted.small', 'روند عادی = میانگین سه ماه کامل گذشته، بدون چک‌های وصول‌شده و اقساط پیوندخورده؛ ماه جاری فقط روزهای باقی‌مانده. چک‌ها و اقساط معوق در ماه جاری منظور شده‌اند. پیش‌بینی قطعی نیست.')));
       },
     },
     balance: {
@@ -111,10 +99,10 @@
     coldstore: {
       title: 'گزارش سردخانه', desc: 'موجودی اتاق‌ها، محصولات، مطالبات و سود', period: true, noUnit: true,
       run({ from, to }) {
-        const lots = LD.state.data.csLots, active = lots.filter((l) => !l.outDate || l.outDate > LD.todayISO());
+        const lots = LD.state.data.csLots, active = F.activeLots();
         const recv = F.coldstoreReceivables().sort((a, b) => b.balance - a.balance);
         const p = F.pnl({ from, to, unitId: 'coldstore' });
-        const inPeriod = lots.filter((l) => (!from || l.inDate >= from) && (!to || l.inDate <= to));
+        const inPeriod = lots.filter((l) => !l.stockOnly && (!from || l.inDate >= from) && (!to || l.inDate <= to));
         const byProd = Object.entries(LD.groupBy(active, (l) => l.product)).map(([k, a]) => ({ k, kg: LD.sum(a, (l) => l.weightKg), ct: LD.sum(a, (l) => l.cartons), n: a.length }));
         const byRoom = Object.entries(LD.groupBy(active, (l) => l.room || 'بدون اتاق')).map(([k, a]) => ({ k, kg: LD.sum(a, (l) => l.weightKg), ct: LD.sum(a, (l) => l.cartons), cap: ((LD.state.data.settings.coldRooms || []).find((r) => r.name === k) || {}).capacityKg }));
         return h('div',
@@ -132,15 +120,15 @@
       title: 'گزارش کافه', desc: 'فروش، روزهای هفته، نسبت مواد اولیه و سود', period: true, noUnit: true,
       run({ from, to }) {
         const sales = LD.state.data.cafeSales.filter((s) => (!from || s.date >= from) && (!to || s.date <= to));
-        const tot = (s) => (Number(s.cash) || 0) + (Number(s.card) || 0) + (Number(s.online) || 0);
+        const tot = s => F.saleTotal(s), daily = F.dailySales(sales);
         const total = LD.sum(sales, tot), p = F.pnl({ from, to, unitId: 'cafe' });
         const food = LD.sum(p.exp.filter((x) => F.catName(x.categoryId) === 'مواد اولیه'), (x) => x.amount);
         const staff = LD.sum(p.exp.filter((x) => F.catName(x.categoryId) === 'حقوق پرسنل'), (x) => x.amount);
         const order = ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه'];
-        const byW = LD.groupBy(sales, (s) => J.weekday(s.date));
-        const best = sales.slice().sort((a, b) => tot(b) - tot(a)).slice(0, 5);
+        const byW = LD.groupBy(daily, (s) => J.weekday(s.date));
+        const best = daily.slice().sort((a, b) => tot(b) - tot(a)).slice(0, 5);
         return h('div',
-          h('div.kpis.sm', ui.kpi('فروش', LD.money(total)), ui.kpi('سود خالص', LD.money(p.net), null, p.net >= 0 ? 'good' : 'bad'), ui.kpi('میانگین روزانه', LD.money(sales.length ? total / sales.length : 0)),
+          h('div.kpis.sm', ui.kpi('فروش', LD.money(total)), ui.kpi('سود خالص', LD.money(p.net), null, p.net >= 0 ? 'good' : 'bad'), ui.kpi('میانگین روزانه', LD.money(daily.length ? total / daily.length : 0)),
             ui.kpi('مواد اولیه / فروش', total ? LD.pct(food / total) : '—'), ui.kpi('حقوق / فروش', total ? LD.pct(staff / total) : '—'),
             ui.kpi('سهم کارتخوان و آنلاین', total ? LD.pct(LD.sum(sales, (s) => (Number(s.card) || 0) + (Number(s.online) || 0)) / total) : '—')),
           sec('میانگین فروش روزهای هفته', chartBox((b) => LD.chart.bars(b, { labels: order, series: [{ name: 'میانگین فروش', values: order.map((d) => byW[d] ? LD.sum(byW[d], tot) / byW[d].length : 0), color: 'var(--s3)' }] }))),
@@ -196,9 +184,10 @@
   };
   const catTable = (rows, total) => ui.table({ rows, empty: 'موردی نیست', cols: [{ label: 'دسته', get: (r) => F.catName(r.k) }, { label: 'تعداد', num: true, get: (r) => LD.fmt(r.n) }, { label: 'مبلغ', num: true, get: (r) => LD.money(r.value) }, { label: 'سهم', num: true, get: (r) => total ? LD.pct(r.value / total) : '—' }], footer: { 'دسته': 'جمع', 'مبلغ': LD.money(total) } });
   const monthsBetween = (from, to) => {
-    if (!from) return J.lastMonths(12);
+    if (!from) return J.lastMonths(12, to || LD.todayISO());
     const out = []; let k = J.monthKey(from); const end = J.monthKey(to || LD.todayISO()); let g = 0;
-    while (k <= end && g++ < 60) { out.push(k); const [y, m] = k.split('-').map(Number); k = m === 12 ? (y + 1) + '-01' : y + '-' + String(m + 1).padStart(2, '0'); }
+    while (k <= end && g++ < 1200) { out.push(k); const [y, m] = k.split('-').map(Number); k = m === 12 ? (y + 1) + '-01' : y + '-' + String(m + 1).padStart(2, '0'); }
+    if (k <= end) throw new Error('بازه گزارش بیش از ۱۲۰۰ ماه است');
     return out;
   };
 
@@ -253,7 +242,7 @@
     const [label, fn] = DIMS[cfg.group || 'category'];
     let groups = Object.entries(LD.groupBy(rows, fn)).map(([k, a]) => ({ k, n: a.length, sum: LD.sum(a, (x) => x.type === 'expense' && !cfg.type ? -x.amount : x.amount) }));
     groups.forEach((g) => { g.value = cfg.measure === 'count' ? g.n : cfg.measure === 'avg' ? g.sum / g.n : g.sum; });
-    if (cfg.group === 'month') { const ms = monthsBetween(pf || (rows.length ? rows.map((x) => x.date).sort()[0] : ''), pt); groups = ms.map((k) => groups.find((g) => g.k === k) || { k, n: 0, sum: 0, value: 0 }); groups.forEach((g) => (g.label = J.monthLabel(g.k))); }
+    if (cfg.group === 'month') { const ms = monthsBetween(pf || (rows.length ? rows.map((x) => x.date).sort()[0] : ''), pt || rows.map(x=>x.date).sort().at(-1)); groups = ms.map((k) => groups.find((g) => g.k === k) || { k, n: 0, sum: 0, value: 0 }); groups.forEach((g) => (g.label = J.monthLabel(g.k))); }
     else groups.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
     if (cfg.group === 'weekday') { const order = ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه']; groups.sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k)); }
     groups.forEach((g) => (g.label = g.label || g.k));
@@ -298,7 +287,8 @@
           sessionStorage.setItem('ld.custom', JSON.stringify(cfg));
           if (rebuild !== false) { bBox.innerHTML = ''; builder(bBox, cfg, draw); }
           paper.innerHTML = '';
-          paper.append(h('h2', cfg.title && cfg.custom ? cfg.title : (sv ? sv.name : 'گزارش سفارشی')), runCustom(cfg));
+          paper.append(h('h2', cfg.title && cfg.custom ? cfg.title : (sv ? sv.name : 'گزارش سفارشی')));
+          try { const issues=F.audit(); if(issues.length) paper.append(h('p.warn',issues.join(' — '))); paper.append(runCustom(cfg)); } catch(e){ paper.append(h('p.err',e.message)); }
         };
         area.append(h('div.toolbar.no-print', h('span.spacer'),
           sv ? h('button.btn.danger.ghost', { onclick: async () => { if (await ui.confirm('گزارش ذخیره‌شده حذف شود؟', 'حذف')) { LD.db.remove('reports', sv.id); LD.router.go('reports/custom'); } } }, 'حذف') : null,
@@ -315,6 +305,7 @@
         paper.innerHTML = '';
         const sub = [R.period ? (from ? J.fmt(from, true) + ' تا ' + J.fmt(to, true) : 'کل دوره') : 'وضعیت در ' + J.fmt(LD.todayISO(), true), !R.noUnit ? (unit === 'all' ? 'همه واحدها' : F.unitName(unit)) : null].filter(Boolean).join(' — ');
         paper.append(h('h2', R.title), h('p.muted', sub));
+        const issues = F.audit(); if (issues.length) paper.append(h('p.warn', issues.join(' — ')));
         try { paper.append(R.run({ from, to, unit })); } catch (e) { console.error(e); paper.append(h('p.err', 'خطا: ' + e.message)); }
       };
       const tools = h('div.toolbar.no-print',
@@ -326,5 +317,5 @@
       draw();
     },
   };
-  LD.reports = { REPORTS, parseQuestion, runCustom };
+  LD.reports = { REPORTS, parseQuestion, runCustom, monthsBetween };
 })();

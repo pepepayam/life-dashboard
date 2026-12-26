@@ -67,6 +67,24 @@ LD.db = {
     LD.changed();
     return obj.id;
   },
+  // Apply a group of inserts/updates together, before any checkpoint can observe it.
+  putMany(entries) {
+    if (LD.state.restoring) throw new Error('بازیابی در حال ثبت است؛ دوباره تلاش کنید');
+    const copies = new Map(), ids = [], t = LD.now();
+    for (const [col, input] of entries) {
+      if (!LD.COLLECTIONS.includes(col)) throw new Error('مجموعه نامعتبر');
+      if (!copies.has(col)) copies.set(col, this.list(col).slice());
+      const obj = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
+      obj.id ||= LD.uid();
+      const arr = copies.get(col), i = arr.findIndex(x => x.id === obj.id);
+      if (i < 0) arr.push({ createdAt: t, ...obj, updatedAt: t });
+      else arr[i] = { ...arr[i], ...obj, updatedAt: t };
+      ids.push(obj.id);
+    }
+    for (const [col, arr] of copies) LD.state.data[col] = arr;
+    if (entries.length) LD.changed();
+    return ids;
+  },
   remove(col, id) {
     if(LD.state.restoring)throw new Error('بازیابی در حال ثبت است؛ دوباره تلاش کنید');
     const arr = LD.state.data[col] || [];

@@ -35,7 +35,7 @@ LD.pages = LD.router.pages;
   LD.crud = (o) => {
     const page = {
       title: o.title,
-      edit(rec = {}) {
+      edit(rec = {}, options = {}) {
         rec = clean(rec);
         const isNew = !rec.id || !LD.db.get(o.col, rec.id);
         ui.form({
@@ -43,10 +43,12 @@ LD.pages = LD.router.pages;
           value: Object.assign({}, o.defaults ? o.defaults() : {}, rec),
           onSave: (v) => {
             if (o.validate) { const e = o.validate(v); if (e) { LD.toast(e, 'warn'); return false; } }
-            LD.db.put(o.col, v); o.afterSave && o.afterSave(v, isNew);
+            const error = options.save ? options.save(v) : LD.fin.saveRecord(o.col, v);
+            if (error) { LD.toast(error, 'warn'); return false; }
+            o.afterSave && o.afterSave(v, isNew);
             LD.toast('ذخیره شد'); LD.router.refresh();
           },
-          onDelete: isNew ? null : (v) => { LD.db.remove(o.col, v.id); LD.router.refresh(); },
+          onDelete: isNew || options.save || (o.col === 'transactions' && rec.loanId) || (o.col === 'loans' && LD.db.list('transactions').some(t => t.loanId === rec.id)) ? null : (v) => { if (o.col === 'accounts' && F.flows().some(x=>x.accountId===v.id || x.toAccountId===v.id)) { LD.toast('حساب دارای گردش را حذف نکنید؛ بایگانی کنید','warn'); return false; } LD.db.remove(o.col, v.id); LD.router.refresh(); },
           extra: o.extra,
         });
       },
@@ -95,6 +97,7 @@ LD.pages = LD.router.pages;
           ui.kpi('سود خالص ماه', LD.money(cur.net, true), dl(cur.net, prev.net), cur.net >= 0 ? 'good' : 'bad'),
           bs ? ui.kpi('ارزش خالص (دارایی − بدهی)', LD.money(bs.net, true), 'دارایی ' + LD.money(bs.totalA, true) + ' / بدهی ' + LD.money(bs.totalL, true)) : null));
 
+      const issues = F.audit(); if (issues.length) el.append(ui.card('موارد نیازمند تطبیق مالی', h('ul', issues.map(x => h('li', x)))));
       const grid = h('div.grid2');
       el.append(grid);
       const trend = h('div');
@@ -138,7 +141,9 @@ LD.pages = LD.router.pages;
     { k: 'unitId', label: 'واحد', type: 'select', required: true, options: units, half: true },
     { k: 'categoryId', label: 'دسته', type: 'ref', ref: 'categories', filter: (c, v) => c.unitId === v.unitId && c.type === v.type, deps: ['unitId', 'type'], show: (v) => v.type !== 'transfer', half: true, empty: 'بدون دسته' },
     { k: 'accountId', label: 'حساب', type: 'ref', ref: 'accounts', filter: (a) => !a.archived, half: true, empty: 'نامشخص' },
+    { k: 'accountAmount', label: 'مقدار به واحد حساب مبدأ / دریافت', type: 'number', clearOn: ['accountId'], show: (v) => F.isForeign(v.accountId), half: true },
     { k: 'toAccountId', label: 'به حساب', type: 'ref', ref: 'accounts', filter: (a) => !a.archived, show: (v) => v.type === 'transfer', half: true },
+    { k: 'toAmount', label: 'مقدار به واحد حساب مقصد', type: 'number', clearOn: ['toAccountId', 'type'], show: (v) => v.type === 'transfer' && F.isForeign(v.toAccountId), half: true },
     { k: 'projectId', label: 'پروژه (اختیاری)', type: 'ref', ref: 'projects', half: true, empty: '—' },
     { k: 'personId', label: 'شخص / مشتری (اختیاری)', type: 'ref', ref: 'people', half: true, empty: '—' },
     { k: 'desc', label: 'شرح', type: 'text' },
@@ -214,13 +219,14 @@ LD.pages = LD.router.pages;
       { k: 'sold', label: 'فروخته شده', type: 'bool', text: 'دیگر جزو دارایی‌ها نیست' },
     ],
   });
-  const assetValue = (a) => (Number(a.value) || 0) * (a.currency ? F.rate(a.currency) : 1) * (Number(a.qty) || 1);
+  const assetValue = (a) => (Number(a.value) || 0) * (a.currency ? F.rate(a.currency) : 1) * (a.qty == null || a.qty === '' ? 1 : Number(a.qty));
   accPage.render = (el) => {
     const unit = LD.unit();
     const accs = LD.db.list('accounts').filter((a) => unit === 'all' || a.unitId === unit).sort((a, b) => (a.archived ? 1 : 0) - (b.archived ? 1 : 0));
     const assets = LD.db.list('assets').filter((a) => unit === 'all' || a.unitId === unit);
     const tot = LD.sum(accs.filter((a) => !a.archived), (a) => F.accountBalance(a) * F.rate(a.currency));
     const totA = LD.sum(assets.filter((a) => !a.sold), assetValue);
+    const issues = F.audit(); if (issues.length) el.append(ui.card('موارد نیازمند تطبیق مالی', h('ul', issues.map(x=>h('li',x)))));
     el.append(h('div.toolbar', ui.unitSel(unit, LD.setUnit), h('span.spacer'),
       h('button.btn', { onclick: () => txPage.edit({ type: 'transfer' }) }, 'انتقال وجه'),
       h('button.btn.primary', { onclick: () => accPage.edit() }, ui.icon('plus', 16), ' حساب'),
@@ -230,7 +236,7 @@ LD.pages = LD.router.pages;
         { label: 'نام', get: (a) => h('span', a.name, a.archived ? ui.badge('بایگانی') : null) },
         { label: 'واحد', get: (a) => unitBadge(a.unitId) },
         { label: 'بانک/شماره', get: (a) => [a.bank, a.number].filter(Boolean).join(' · ') || '—' },
-        { label: 'موجودی', num: true, get: (a) => { const b = F.accountBalance(a); return h('span.amt.' + (b >= 0 ? 'neu' : 'neg'), LD.money(b) + (a.currency && a.currency !== 'IRT' ? ' ' + { USD: 'دلار', EUR: 'یورو', GOLD: 'گرم' }[a.currency] : '')); } },
+        { label: 'موجودی', num: true, get: (a) => { const b = F.accountBalance(a); return h('span.amt.' + (b >= 0 ? 'neu' : 'neg'), F.isForeign(a.id) ? LD.fmt(b, 8) + ' ' + { USD: 'دلار', EUR: 'یورو', GOLD: 'گرم' }[a.currency] : LD.money(b)); } },
       ] })),
       ui.card('دارایی‌ها', ui.table({ rows: assets, onRow: (a) => assetPage.edit(a), empty: 'دارایی‌ای ثبت نشده (ملک، خودرو، تجهیزات سردخانه، طلا…)', cols: [
         { label: 'نام', get: (a) => h('span', a.name, a.sold ? ui.badge('فروخته شد') : null) },
@@ -297,8 +303,8 @@ LD.pages = LD.router.pages;
   });
   loanPage.payInstallment = (l) => {
     const cat = LD.db.list('categories').find((c) => c.unitId === l.unitId && c.type === 'expense' && /قسط|وام/.test(c.name));
-    LD.pages.transactions.edit({ type: 'expense', amount: l.installment, unitId: l.unitId, accountId: l.accountId, categoryId: cat && cat.id, desc: 'قسط ' + (Number(l.paidCount || 0) + 1) + ' از ' + l.count + ' — ' + l.title, date: LD.todayISO() });
-    LD.db.put('loans', { id: l.id, paidCount: Number(l.paidCount || 0) + 1, closed: Number(l.paidCount || 0) + 1 >= Number(l.count) });
+    if (l.closed || !F.loanInfo(l).left) { LD.toast('قسط پرداخت‌نشده‌ای وجود ندارد', 'warn'); return; }
+    LD.pages.transactions.edit({ type: 'expense', amount: l.installment, unitId: l.unitId, accountId: l.accountId, categoryId: cat && cat.id, desc: 'قسط ' + (Number(l.paidCount || 0) + 1) + ' از ' + l.count + ' — ' + l.title, date: LD.todayISO() }, { save: v => F.payInstallment(l.id, Number(l.paidCount || 0), v) });
   };
   const debtPage = LD.crud({
     col: 'debts', title: 'طلب و بدهی اشخاص', single: 'طلب/بدهی',

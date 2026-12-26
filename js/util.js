@@ -39,7 +39,14 @@ LD.money = (n, short = false) => {
   }
   return sg(LD.fmt(a));
 };
-LD.parseNum = (s) => { const v = parseFloat(LD.enNum(s).replace(/[,٬\s]/g, '')); return isNaN(v) ? 0 : v; };
+LD.strictNum = (s) => {
+  if (s === '' || s == null) return null;
+  const raw = LD.enNum(s).trim().replace(/٫/g, '.').replace(/−/g, '-');
+  if (!/^[+-]?(?:\d+|\d{1,3}(?:[,٬]\d{3})+)(?:\.\d+)?$/.test(raw)) return NaN;
+  const n = Number(raw.replace(/[,٬]/g, ''));
+  return Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER ? n : NaN;
+};
+LD.parseNum = (s) => { const n = LD.strictNum(s); return Number.isFinite(n) ? n : 0; };
 LD.pct = (n) => (n === null || !isFinite(n)) ? '—' : (n < -0.005 ? LD.ltr('−' + LD.faNum(Math.abs(n * 100).toFixed(0)) + '٪') : LD.faNum(Math.abs(n * 100).toFixed(0)) + '٪');
 
 LD.esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -69,7 +76,7 @@ LD.h = (sel, attrs, ...kids) => {
 };
 
 LD.debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
-LD.groupBy = (arr, fn) => arr.reduce((m, x) => { const k = fn(x); (m[k] = m[k] || []).push(x); return m; }, {});
+LD.groupBy = (arr, fn) => arr.reduce((m, x) => { const k = fn(x); (m[k] = m[k] || []).push(x); return m; }, Object.create(null));
 LD.sum = (arr, fn = (x) => x) => arr.reduce((s, x) => s + (Number(fn(x)) || 0), 0);
 
 LD.toast = (msg, kind = '') => {

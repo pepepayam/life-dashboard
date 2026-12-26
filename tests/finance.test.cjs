@@ -1,0 +1,234 @@
+/* All fixtures synthetic; no network, real credentials or real data. */
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const plain=x=>JSON.parse(JSON.stringify(x));
+function fixture(){
+  const LD={}, forms=[], tables=[], chartCalls=[], messages=[], changes=[];
+  const node=(tag,...args)=>({tag,args,append(){},addEventListener(){},classList:{add(){}}});
+  const storage={getItem:()=>null,setItem(){}};
+  const c=vm.createContext({LD,window:{LD,addEventListener(){}},Element:class{append(){} prepend(){}},Node:class{},document:{addEventListener(){}},localStorage:storage,sessionStorage:storage,requestAnimationFrame:f=>f(),setTimeout,clearTimeout,console});
+  const load=f=>vm.runInContext(fs.readFileSync(path.join(__dirname,'..','js',f+'.js'),'utf8'),c,{filename:f});
+  for(const f of ['util','jalali','store','finance'])load(f);
+  LD.todayISO=()=> '2026-12-26';
+  LD.state.data=LD.defaultData();const d=LD.state.data;
+  LD.changed=()=>changes.push(plain(d));
+  LD.router={pages:{},refresh(){},go(){}};
+  LD.h=node;LD.toast=(...x)=>messages.push(x);
+  LD.ui={form:o=>forms.push(o),table:o=>{tables.push(o);return node('table')},kpi:(...x)=>node('kpi',...x),card:(...x)=>node('card',...x),badge:node,icon:node};
+  LD.chart={bars:(...args)=>chartCalls.push(args),donut(){},hbars(){},line(){}};
+  for(const f of ['pages-core','pages-biz','reports','settings'])load(f);
+  d.accounts=[{id:'cash',name:'صندوق آزمایشی',currency:'IRT',opening:1000,unitId:'personal'},{id:'bank',currency:'IRT',opening:500,unitId:'personal'},{id:'usd',name:'ارز آزمایشی',currency:'USD',opening:20,unitId:'personal'},{id:'eur',currency:'EUR',opening:0,unitId:'personal'}];
+  d.settings.rates={USD:50000,EUR:60000,GOLD:0};
+  const tx=(v={})=>({date:'2026-12-01',type:'income',amount:100,unitId:'personal',accountId:'cash',...v});
+  const loan=(v={})=>({id:'loan',title:'وام آزمایشی',unitId:'personal',accountId:'cash',count:3,paidCount:0,installment:100,firstDue:LD.J.toISO(1405,6,31),...v});
+  const lot=(v={})=>({id:'lot',personId:'p',inDate:'2026-11-27',basis:'kg',billing:'monthly',rate:10,weightKg:100,cartons:10,...v});
+  return {LD,F:LD.fin,d,tx,loan,lot,forms,tables,chartCalls,changes,messages};
+}
+test('Persian/Arabic digits, strict decimal, negative and malformed inputs',()=>{
+  const {LD}=fixture();
+  for(const [s,n] of [['۱۲۳٬۴۵۶٫۷۵',123456.75],['−۱۲',-12],['-1,234.5',-1234.5],['١٢٣',123],['0',0]])assert.equal(LD.strictNum(s),n);
+  for(const s of ['12x','1,23','3.4.5','Infinity','1e9','9007199254740992'])assert.ok(Number.isNaN(LD.strictNum(s)),s);
+  assert.equal(LD.strictNum(''),null);
+});
+test('solar dates: leap Esfand, Nowruz and installment 31st clamp/recovery',()=>{
+  const {LD}=fixture(),J=LD.J;
+  assert.equal(J.parse('۱۴۰۳/۱۲/۳۰'),'2025-03-20');
+  assert.equal(J.parse('۱۴۰۴/۱۲/۳۰'),null);
+  assert.equal(J.parse('9999/12/01'),null);
+  assert.equal(J.parse('۱۴۰۴/۰۱/۰۱'),'2025-03-21');
+  const a=J.toISO(1405,6,31);
+  assert.equal(J.fmt(J.addMonths(a,1)),'۱۴۰۵/۰۷/۳۰');
+  assert.equal(J.fmt(J.addMonths(a,7)),'۱۴۰۶/۰۱/۳۱');
+});
+test('P&L and balance: income, expense, transfer, cleared versus pending cheque, café',()=>{
+  const {F,d,tx}=fixture();
+  d.transactions=[tx({amount:300}),tx({type:'expense',amount:80}),tx({type:'transfer',amount:100,toAccountId:'bank'})];
+  d.cheques=[{status:'cleared',direction:'in',amount:70,clearedDate:'2026-12-04',accountId:'cash',unitId:'personal'},{status:'pending',direction:'out',amount:900,accountId:'cash'}];
+  d.cafeSales=[{date:'2026-12-03',cash:20,card:30,online:40,accountId:'cash'}];
+  assert.equal(F.accountBalance(d.accounts[0]),1280);
+  assert.equal(F.accountBalance(d.accounts[1]),600);
+  const p=F.pnl({});assert.deepEqual([p.income,p.expense,p.net],[460,80,380]);
+  assert.equal(F.pnl({unitId:'cafe'}).income,90);
+});
+test('account balance at cutoff excludes future cash flows',()=>{
+  const {F,d,tx}=fixture();d.transactions=[tx({amount:100}),tx({date:'2027-01-01',amount:200})];
+  assert.equal(F.accountBalance(d.accounts[0]),1100);
+  assert.equal(F.accountBalance(d.accounts[0],'2026-11-30'),1000);
+  assert.equal(F.accountBalance(d.accounts[0],'2027-01-02'),1300);
+});
+test('FX transaction amounts in native units with historical IRT valuation',()=>{
+  const {F,d,tx}=fixture();
+  assert.equal(F.saveRecord('transactions',tx({accountId:'usd',amount:125000,accountAmount:2.5})),null);
+  assert.equal(F.saveRecord('transactions',tx({type:'transfer',amount:100000,accountId:'usd',accountAmount:2,toAccountId:'eur',toAmount:1.7})),null);
+  assert.equal(F.accountBalance(d.accounts[2]),20.5);
+  assert.equal(F.accountBalance(d.accounts[3]),1.7);
+  assert.equal(F.pnl({}).income,125000);
+  d.settings.rates.USD=90000;
+  assert.equal(F.accountBalance(d.accounts[2]),20.5);
+  assert.equal(F.pnl({}).income,125000);
+  assert.equal(F.accountsTotal(),1500+20.5*90000+1.7*60000);
+});
+test('FX missing quantities, self-transfer, incompatible same-currency amounts rejected',()=>{
+  const {F,d,tx}=fixture();d.accounts.push({id:'usd2',currency:'USD'});
+  for(const v of [tx({accountId:'usd'}),tx({type:'transfer',toAccountId:'cash'}),tx({type:'transfer',toAccountId:'eur'}),tx({type:'transfer',accountId:'usd',accountAmount:1,toAccountId:'usd2',toAmount:2}),tx({amount:-1}),tx({amount:Infinity}),tx({date:'2026-02-31'})])assert.ok(F.saveRecord('transactions',v));
+  assert.equal(d.transactions.length,0);
+});
+test('IRT transfer ignores stale destination amounts in newly saved record',()=>{
+  const {F,d,tx}=fixture();assert.equal(F.saveRecord('transactions',tx({type:'transfer',toAccountId:'bank',amount:100,toAmount:999})),null);
+  assert.equal(F.accountBalance(d.accounts[0]),900);assert.equal(F.accountBalance(d.accounts[1]),600);
+});
+test('legacy FX entries are preserved and visibly flagged, missing rate also flagged',()=>{
+  const {F,d,tx}=fixture();d.transactions=[tx({accountId:'usd',amount:5})];d.settings.rates.USD=0;
+  const before=plain(d);assert.equal(F.accountBalance(d.accounts[2]),25);
+  assert.ok(F.audit().some(x=>x.includes('قدیمی')));assert.ok(F.audit().some(x=>x.includes('نرخ')));
+  assert.deepEqual(plain(d),before);
+  assert.ok(F.saveRecord('accounts',{...d.accounts[2],currency:'IRT'}));
+});
+test('loan form opening/cancel does not mutate loan or transactions; save is atomic',()=>{
+  const {LD,F,d,loan,forms,changes}=fixture();d.loans=[loan()];
+  LD.pages.loans.payInstallment(d.loans[0]);
+  assert.equal(d.loans[0].paidCount,0);assert.equal(d.transactions.length,0);assert.equal(changes.length,0);
+  const form=forms.at(-1);assert.equal(form.value.amount,100);form.onSave(form.value);
+  assert.equal(d.loans[0].paidCount,1);assert.equal(d.transactions.length,1);
+  assert.equal(changes.length,1);assert.equal(changes[0].loans[0].paidCount,1);assert.equal(changes[0].transactions.length,1);
+  assert.equal(form.onSave(form.value),false);assert.equal(d.transactions.length,1);
+  assert.equal(F.loanInfo(d.loans[0]).remaining,200);
+});
+test('invalid or changed loan installments are not recorded; final payment closes loan',()=>{
+  const {F,d,loan,tx}=fixture();d.loans=[loan({paidCount:2})];
+  assert.ok(F.payInstallment('loan',2,tx({type:'expense',amount:99})));
+  assert.ok(F.payInstallment('loan',1,tx({type:'expense'})));
+  assert.equal(F.payInstallment('loan',2,tx({type:'expense'})),null);
+  assert.equal(d.loans[0].closed,true);assert.equal(F.loanInfo(d.loans[0]).remaining,0);
+  assert.ok(F.payInstallment('loan',3,tx({type:'expense'})));
+  assert.ok(F.saveRecord('transactions',{...d.transactions[0],amount:200}));
+  assert.ok(F.saveRecord('loans',{...d.loans[0],paidCount:1}));
+});
+test('loan validation rejects fractional or excessive counts and invalid amounts',()=>{
+  const {F,loan}=fixture();for(const v of [loan({count:2.5}),loan({count:0}),loan({count:1201}),loan({paidCount:4}),loan({paidCount:-1}),loan({installment:-10})])assert.ok(F.validate('loans',v));
+});
+test('coldstore inclusive day, 30/31 day billing, fixed and carton and future arrivals',()=>{
+  const {F,lot}=fixture();
+  assert.deepEqual(plain(F.lotFee(lot())),{days:30,months:1,fee:1000});
+  assert.equal(F.lotFee(lot(),'2026-12-27').fee,2000);
+  assert.equal(F.lotFee(lot({billing:'daily'}),'2026-12-27').fee,1033);
+  assert.equal(F.lotFee(lot({basis:'carton'})).fee,100);
+  assert.equal(F.lotFee(lot({basis:'fixed'})).fee,10);
+  assert.equal(F.lotFee(lot({inDate:'2026-12-27'})).fee,0);
+  assert.equal(F.lotFee(lot({outDate:'2026-11-26'})).fee,0);
+  assert.equal(F.lotFee(lot({outDate:'2026-11-27'})).fee,1000);
+});
+test('partial exits conserve stock and fees; invalid exits are nonmutating',()=>{
+  const {F,d,lot,changes}=fixture();d.csLots=[lot()];
+  for(const v of [{outDate:'2026-11-26',cartons:1,weightKg:10},{outDate:'2026-12-01',cartons:11,weightKg:110},{outDate:'2026-12-01',cartons:0,weightKg:0},{outDate:'2026-12-01',cartons:10,weightKg:10}])assert.ok(F.exitLot('lot',v));
+  assert.equal(changes.length,0);
+  assert.equal(F.exitLot('lot',{outDate:'2026-12-01',cartons:4,weightKg:40}),null);
+  assert.equal(d.csLots.length,2);assert.equal(changes.length,1);
+  assert.equal(F.activeLots()[0].weightKg,60);
+  assert.equal(d.csLots.reduce((n,l)=>n+l.weightKg,0),100);
+  assert.equal(d.csLots.reduce((n,l)=>n+F.lotFee(l).fee,0),1000);
+});
+test('coldstore fixed-rate partial exit cannot silently double bill',()=>{
+  const {F,d,lot}=fixture();d.csLots=[lot({basis:'fixed'})];assert.ok(F.exitLot('lot',{outDate:'2026-12-01',cartons:1,weightKg:10}));assert.equal(d.csLots.length,1);
+});
+const row=(patch={})=>({contract:'123',partition:'1',name:'مشتری آزمایشی',boxLeft:10,kgLeft:100,boxOut:0,kgOut:0,boxIn:10,kgIn:100,...patch});
+test('coldstore import preview is read-only; stock-only report does not invent fee; repeated report no duplicates',()=>{
+  const {LD,F,d,changes}=fixture();const rep={date:'2026-12-01',rows:[row()]};
+  assert.equal(LD.coldstoreImport.applyReport(rep,true).add,1);assert.equal(d.csLots.length,0);assert.equal(changes.length,0);
+  LD.coldstoreImport.applyReport(rep,false);assert.equal(d.csLots.length,1);assert.equal(d.people.length,1);assert.equal(F.lotFee(d.csLots[0]).fee,0);
+  LD.coldstoreImport.applyReport(rep,false);assert.equal(d.csLots.length,1);assert.equal(d.people.length,1);
+  LD.coldstoreImport.applyReport({date:'2026-12-02',rows:[row({boxLeft:0,kgLeft:0,boxOut:10,kgOut:100})]},false);
+  assert.equal(F.activeLots().length,0);assert.equal(d.csLots[0].weightKg,100);
+});
+test('coldstore import rejects inconsistent figures, duplicate keys and old report atomically',()=>{
+  const {LD,d}=fixture();const run=rows=>LD.coldstoreImport.applyReport({date:'2026-12-01',rows},false);
+  assert.throws(()=>run([row(),row()]));assert.throws(()=>run([row(),row({contract:'456',kgLeft:90})]));assert.equal(d.people.length,0);
+  run([row()]);assert.throws(()=>LD.coldstoreImport.applyReport({date:'2026-11-30',rows:[row()]},false));
+  assert.equal(d.csLots.length,1);
+});
+test('missing coldstore rows are not treated as exits; legacy billable record cannot be overwritten',()=>{
+  const {LD,F,d,lot}=fixture();d.people=[{id:'p',name:'مشتری آزمایشی'}];d.csLots=[lot({importKey:'123/1'})];
+  assert.throws(()=>LD.coldstoreImport.applyReport({date:'2026-12-01',rows:[row({boxLeft:0,kgLeft:0,boxOut:10,kgOut:100})]},false));
+  assert.equal(F.lotFee(d.csLots[0]).fee,1000);
+  LD.coldstoreImport.applyReport({date:'2026-12-01',rows:[row({contract:'456'})]},false);
+  assert.equal(d.csLots[0].outDate,undefined);
+});
+test('customer statement excludes future payments and calculates remaining fee',()=>{
+  const {F,d,lot,tx}=fixture();d.csLots=[lot()];
+  d.transactions=[tx({unitId:'coldstore',personId:'p',amount:400}),tx({unitId:'coldstore',personId:'p',amount:100,date:'2027-01-01'})];
+  const s=F.customerStatement('p');assert.deepEqual([s.fees,s.paid,s.balance],[1000,400,600]);
+});
+test('café multiple sales same date aggregate by actual day, invalid sale rejected',()=>{
+  const {F}=fixture();const sales=[{date:'2026-12-01',cash:100,card:20,customers:3},{date:'2026-12-01',online:80,customers:2},{date:'2026-12-02',cash:50,customers:1}];
+  assert.equal(F.saleTotal(sales[0]),120);
+  const daily=F.dailySales(sales);assert.equal(daily.length,2);assert.equal(F.saleTotal(daily[0]),200);assert.equal(daily[0].customers,5);
+  for(const v of [{date:'2026-12-01',cash:-1,card:10},{date:'2026-12-01',cash:10,customers:1.2},{date:'2026-12-01',cash:10,accountId:'usd'}])assert.ok(F.validate('cafeSales',v));
+});
+test('café report best days aggregate and match P&L',()=>{
+  const {LD,d,tables,chartCalls}=fixture();d.cafeSales=[{date:'2026-12-01',cash:100},{date:'2026-12-01',card:200},{date:'2026-12-02',online:50}];
+  LD.reports.REPORTS.cafe.run({from:'2026-12-01',to:'2026-12-02'});
+  const days=tables.at(-1).rows;assert.equal(days.length,2);assert.equal(LD.fin.saleTotal(days[0]),300);
+  assert.equal(LD.fin.pnl({unitId:'cafe'}).income,350);assert.equal(chartCalls.length,1);
+});
+test('report monthly filters honor partial-period edges and transfers are excluded',()=>{
+  const {LD,F,d,tx,chartCalls}=fixture();
+  d.transactions=[tx({date:'2026-11-25',amount:999}),tx({date:'2026-11-29',amount:100}),tx({date:'2026-12-23',type:'expense',amount:50}),tx({date:'2026-12-26',amount:999}),tx({date:'2026-12-23',type:'transfer',amount:100,toAccountId:'bank'})];
+  const f={from:'2026-11-29',to:'2026-12-23',unitId:'personal'};
+  const m=F.monthly(f,LD.reports.monthsBetween(f.from,f.to));
+  assert.equal(m.reduce((n,x)=>n+x.net,0),50);
+  LD.reports.REPORTS.pnl.run({from:f.from,to:f.to,unit:'personal'});
+  assert.equal(chartCalls.at(-1)[1].series[0].values.reduce((a,b)=>a+b,0),100);
+  assert.equal(chartCalls.at(-1)[1].series[1].values.reduce((a,b)=>a+b,0),50);
+});
+test('balance sheet zero quantity, debts, cheques and loan totals',()=>{
+  const {F,d,loan}=fixture();d.assets=[{qty:0,value:100},{qty:2,value:30}];d.debts=[{direction:'receivable',amount:500},{direction:'payable',amount:200}];d.cheques=[{direction:'out',status:'pending',amount:100}];d.loans=[loan()];
+  const b=F.balanceSheet();assert.equal(b.assets,60);assert.equal(b.totalL,600);assert.equal(b.net,b.totalA-b.totalL);
+});
+test('CSV parser validates dates/amount, preserves repeated rows but prevents reimport across same account only',()=>{
+  const {LD,d}=fixture(),v={dateCol:'0',amountCol:'1',descCol:'2',accountId:'cash',unitId:'personal'};
+  const rows=[['1405/09/01','۱٬۰۰۰','مشابه'],['1405/09/01','۱٬۰۰۰','مشابه'],['2026-02-31','100','bad'],['2026-12-02','12oops','bad']];
+  let p=LD.bankCSV.planCSV(rows,v);assert.equal(p.entries.length,2);assert.equal(p.skip,2);assert.notEqual(p.entries[0].importKey,p.entries[1].importKey);
+  d.transactions=p.entries;assert.equal(LD.bankCSV.planCSV(rows,v).entries.length,0);
+  assert.equal(LD.bankCSV.planCSV(rows,{...v,accountId:'bank'}).entries.length,2);
+  assert.throws(()=>LD.bankCSV.planCSV(rows,{...v,accountId:'usd'}));
+});
+test('grouping names equal to Object prototype keys is safe',()=>{
+  const {LD}=fixture();const grouped=LD.groupBy(['__proto__','constructor','__proto__'],x=>x);
+  assert.equal(grouped.__proto__.length,2);assert.equal(grouped.constructor.length,1);
+});
+test('cash forecast includes overdue commitments exactly once and excludes tagged/captured past commitments from baseline',()=>{
+  const {LD,F,d,tx,loan}=fixture();
+  const j=LD.J.toJalali(LD.todayISO()), first=LD.J.toISO(j.jy,j.jm,1), prior=LD.J.addMonths(first,-1);
+  d.transactions=[tx({date:prior,amount:300}),tx({date:prior,type:'expense',amount:150,loanId:'old'}),tx({date:LD.todayISO(),amount:1000})];
+  d.cheques=[{status:'pending',direction:'out',dueDate:prior,amount:50,unitId:'personal'}, {status:'pending',direction:'in',dueDate:LD.J.addMonths(first,1),amount:70,unitId:'personal'},{status:'cleared',direction:'in',clearedDate:prior,amount:500,unitId:'personal'}];
+  d.loans=[loan({firstDue:prior,count:1})];
+  const p=F.cashForecast('personal');
+  assert.equal(p.avg,100);assert.equal(p.months[0].chOut,50);assert.equal(p.months[0].loans,100);
+  assert.equal(p.months[1].chIn,70);assert.equal(p.months[1].loans,0);
+  assert.ok(p.months[0].base<100);assert.equal(p.months[1].base,100);
+  assert.equal(p.months[1].closing,p.months[0].closing+p.months[1].net);
+});
+test('XML report parser keeps actual report date and rejects missing dates or malformed quantities',()=>{
+  const {LD}=fixture();
+  const xml=(date,values)=>`<Workbook>${date}<Row>${values.map(x=>'<Cell><Data>'+x+'</Data></Cell>').join('')}</Row></Workbook>`;
+  const cells=['۱۰','۱۰۰','۰','۰','۱۰','۱۰۰','1','مشتری آزمایشی','123'];
+  const p=LD.coldstoreImport.parseReport(xml('تاریخ تهیه: ۱۴۰۵/۰۹/۱۰',cells));
+  assert.equal(p.date,LD.J.parse('۱۴۰۵/۰۹/۱۰'));assert.equal(p.rows[0].kgLeft,100);
+  assert.throws(()=>LD.coldstoreImport.parseReport(xml('',cells)));
+  const broken=LD.coldstoreImport.parseReport(xml('تاریخ تهیه: ۱۴۰۵/۰۹/۱۰',['bad',...cells.slice(1)]));
+  assert.throws(()=>LD.coldstoreImport.applyReport(broken,false));
+});
+test('cheques only enter cash on valid actual clearance; new FX cheque cannot corrupt balance',()=>{
+  const {F}=fixture();const c={amount:100,accountId:'cash',dueDate:'2026-12-01',status:'cleared'};
+  assert.ok(F.validate('cheques',c));assert.equal(F.validate('cheques',{...c,clearedDate:'2026-12-02'}),null);
+  assert.ok(F.validate('cheques',{...c,clearedDate:'2026-12-02',accountId:'usd'}));
+});
+test('invariant: internal transfers conserve total toman balances for many synthetic transactions',()=>{
+  const {F,d,tx}=fixture();for(let i=1;i<=50;i++)assert.equal(F.saveRecord('transactions',tx({type:'transfer',amount:i*3,accountId:i%2?'cash':'bank',toAccountId:i%2?'bank':'cash'})),null);
+  assert.equal(F.accountBalance(d.accounts[0])+F.accountBalance(d.accounts[1]),1500);
+  assert.equal(F.pnl({}).net,0);
+});
+test('batch validation does not partially mutate even if later collection invalid',()=>{
+  const {LD,d,changes}=fixture();assert.throws(()=>LD.db.putMany([['transactions',{id:'one',amount:100}],['bad',{id:'two'}]]));assert.equal(d.transactions.length,0);assert.equal(changes.length,0);
+});

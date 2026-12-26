@@ -130,10 +130,11 @@ LD.ui = (() => {
       case 'money': case 'number': {
         const hint = h('small.hint');
         const showHint = (n) => { hint.textContent = f.type === 'money' && n ? LD.money(n, true) + ' تومان' : ''; };
-        input = h('input', { type: 'text', inputMode: 'decimal', value: v ? LD.fmt(v, 3) : '', placeholder: f.placeholder || '' });
+        input = h('input', { type: 'text', inputMode: 'decimal', value: v == null || v === '' ? '' : LD.fmt(v, 8), placeholder: f.placeholder || '' });
         input.addEventListener('input', () => {
-          const n = LD.parseNum(input.value); set(input.value.trim() === '' ? '' : n); showHint(n);
-          if (f.type === 'money') { const pos = input.value.length - input.selectionStart; const raw = LD.enNum(input.value).replace(/[^\d.]/g, ''); if (raw && !raw.endsWith('.')) { input.value = LD.fmt(Number(raw), 3); input.selectionStart = input.selectionEnd = Math.max(0, input.value.length - pos); } }
+          const n = LD.strictNum(input.value); set(input.value.trim() === '' ? '' : n);
+          input.classList.toggle('invalid', Number.isNaN(n)); showHint(n);
+
         });
         showHint(v);
         return wrap(f, input, hint);
@@ -150,7 +151,8 @@ LD.ui = (() => {
           const opts = resolveOptions(f, val); input.innerHTML = '';
           if (!f.required || f.empty) input.append(h('option', { value: '' }, f.empty || '—'));
           opts.forEach(([k, l]) => input.append(h('option', { value: k, selected: String(val[f.k] ?? '') === String(k) }, l)));
-          if (f.required && !val[f.k] && opts.length && !f.empty) { val[f.k] = opts[0][0]; }
+          if (els[f.k]._input.classList.contains('invalid') || (['number', 'money'].includes(f.type) && val[f.k] !== '' && val[f.k] != null && !Number.isFinite(Number(val[f.k])))) { err.textContent = '«' + f.label + '» معتبر نیست'; return; }
+        if (f.required && !val[f.k] && opts.length && !f.empty) { val[f.k] = opts[0][0]; }
           if (val[f.k] && !opts.some(([k]) => String(k) === String(val[f.k])) && f.ref) { val[f.k] = f.required && opts[0] ? opts[0][0] : ''; input.value = val[f.k]; }
         };
         fill(); input._refill = fill;
@@ -196,6 +198,7 @@ LD.ui = (() => {
     const refresh = (changedKey) => {
       fields.forEach((f) => {
         const el = els[f.k];
+        if (changedKey && f.clearOn?.includes(changedKey)) { val[f.k]=''; el._input.value=''; el._input.classList.remove('invalid'); }
         if (f.show) el.style.display = f.show(val) ? '' : 'none';
         if (changedKey && f.deps && f.deps.includes(changedKey) && el._input._refill) el._input._refill();
       });
@@ -203,20 +206,21 @@ LD.ui = (() => {
     fields.forEach((f) => { els[f.k] = buildField(f, val, (k) => refresh(k)); box.append(els[f.k]); });
     refresh();
     const err = h('p.err');
-    let m;
+    let m, saving = false;
     const save = async () => {
+      if (saving) return;
       for (const f of fields) {
         if (f.show && !f.show(val)) continue;
         if (f.required && (val[f.k] === undefined || val[f.k] === '' || val[f.k] === null)) { err.textContent = '«' + f.label + '» را وارد کنید'; els[f.k].scrollIntoView({ block: 'center' }); return; }
       }
-      const r = await onSave(val);
-      if (r !== false) m.close();
+      saving = true;
+      try { const r = await onSave(val); if (r !== false) m.close(); } catch (e) { err.textContent = e.message; } finally { saving = false; }
     };
     box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save(); });
     m = modal({
       title, wide, body: [box, extra ? extra(val) : null, err],
       actions: [
-        onDelete ? h('button.btn.danger.ghost', { onclick: async () => { if (await confirm('این مورد حذف شود؟', 'حذف')) { onDelete(val); m.close(); } } }, 'حذف') : null,
+        onDelete ? h('button.btn.danger.ghost', { onclick: async () => { if (await confirm('این مورد حذف شود؟', 'حذف')) { if (await onDelete(val) !== false) m.close(); } } }, 'حذف') : null,
         h('span.spacer'),
         h('button.btn', { onclick: () => m.close() }, 'انصراف'),
         h('button.btn.primary', { onclick: save }, 'ذخیره'),

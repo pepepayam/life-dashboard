@@ -21,19 +21,43 @@
   }
   const anyDate = (s) => {
     s = LD.enNum(s).trim().split(' ')[0];
-    const m = s.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/);
+    const m = s.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
     if (!m) return null;
     if (+m[1] < 1700) return J.parse(m[1] + '/' + m[2] + '/' + m[3]);
-    return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+    const iso = m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+    return F.validDate(iso) ? iso : null;
   };
 
   function exportCSV() {
-    const rows = [['تاریخ شمسی', 'تاریخ میلادی', 'نوع', 'مبلغ', 'واحد', 'دسته', 'حساب', 'پروژه', 'شخص', 'شرح', 'برچسب‌ها']];
+    const rows = [['تاریخ شمسی', 'تاریخ میلادی', 'نوع', 'مبلغ', 'واحد', 'دسته', 'حساب', 'پروژه', 'شخص', 'شرح', 'برچسب‌ها', 'مقدار ارزی حساب', 'مقدار حساب مقصد', 'حساب مقصد']];
     for (const x of F.flows().sort((a, b) => a.date.localeCompare(b.date)))
-      rows.push([J.fmt(x.date).replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)), x.date, { income: 'درآمد', expense: 'هزینه', transfer: 'انتقال' }[x.type], x.amount, F.unitName(x.unitId), F.catName(x.categoryId), F.accountName(x.accountId), x.projectId ? F.projectName(x.projectId) : '', x.personId ? F.personName(x.personId) : '', x.desc || '', (x.tags || []).join('،')]);
+      rows.push([J.fmt(x.date).replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)), x.date, { income: 'درآمد', expense: 'هزینه', transfer: 'انتقال' }[x.type], x.amount, F.unitName(x.unitId), F.catName(x.categoryId), F.accountName(x.accountId), x.projectId ? F.projectName(x.projectId) : '', x.personId ? F.personName(x.personId) : '', x.desc || '', (x.tags || []).join('،'), x.accountAmount ?? '', x.toAmount ?? '', x.toAccountId ? F.accountName(x.toAccountId) : '']);
     LD.downloadFile('life-transactions-' + LD.todayISO() + '.csv', toCSV(rows), 'text/csv;charset=utf-8');
   }
 
+  function planCSV(rows, v) {
+    if (!LD.db.get('accounts', v.accountId) || F.isForeign(v.accountId)) throw new Error('ورود CSV فقط برای حساب تومانی است؛ برای ارز مقدار واقعی لازم است');
+    const existing = new Set(LD.db.list('transactions').filter(t=>t.accountId === v.accountId).map(t=>t.importKey).filter(Boolean));
+    const entries = [], occurrence = new Map(); let skip = 0;
+    for (const r of rows) {
+      const date = anyDate(r[v.dateCol] || '');
+      const n = i => LD.strictNum(r[i]);
+      const direct = v.amountCol !== '' && v.amountCol !== undefined;
+      const amt1 = direct ? n(v.amountCol) : (n(v.creditCol) ?? 0), amt2 = direct ? 0 : (n(v.debitCol) ?? 0);
+      let amt = amt1 - amt2;
+      if (!date || (direct && amt1 == null) || !Number.isFinite(amt) || !amt || (!direct && (amt1 < 0 || amt2 < 0 || (amt1 && amt2)))) { skip++; continue; }
+      if (v.rial) amt /= 10;
+      const desc = r[v.descCol] || '', legacy = date + '|' + amt + '|' + desc;
+      const index = (occurrence.get(legacy) || 0) + 1; occurrence.set(legacy,index);
+      const key = JSON.stringify([v.accountId,date,amt,desc,index]);
+      if (existing.has(key) || (index === 1 && existing.has(legacy))) { skip++; continue; }
+      const row = {type:amt>0?'income':'expense',amount:Math.abs(amt),date,unitId:v.unitId,accountId:v.accountId,desc:desc.trim(),importKey:key,tags:['ورود از بانک']};
+      if (F.validate('transactions',row)) { skip++; continue; }
+      entries.push(row); existing.add(key);
+    }
+    return {entries,skip};
+  }
+  LD.bankCSV = {planCSV, anyDate};
   function importCSV(file) {
     file.text().then((text) => {
       const rows = parseCSV(text);
@@ -55,19 +79,10 @@
         ],
         extra: () => h('p.muted.small', 'نمونه ردیف اول: ' + rows[1].join(' | ')),
         onSave: (v) => {
-          let n = 0, skip = 0;
-          const existing = new Set(LD.db.list('transactions').map((t) => t.importKey).filter(Boolean));
-          for (const r of rows.slice(1)) {
-            const date = anyDate(r[v.dateCol] || '');
-            let amt = v.amountCol !== '' && v.amountCol !== undefined ? LD.parseNum(r[v.amountCol]) : (LD.parseNum(r[v.creditCol]) - LD.parseNum(r[v.debitCol]));
-            if (String(r[v.amountCol] || '').includes('-') && amt > 0) amt = -amt;
-            if (!date || !amt) { skip++; continue; }
-            if (v.rial) amt /= 10;
-            const key = date + '|' + amt + '|' + (r[v.descCol] || '');
-            if (existing.has(key)) { skip++; continue; }
-            LD.db.put('transactions', { type: amt > 0 ? 'income' : 'expense', amount: Math.abs(amt), date, unitId: v.unitId, accountId: v.accountId, desc: (r[v.descCol] || '').trim(), importKey: key, tags: ['ورود از بانک'] });
-            existing.add(key); n++;
-          }
+          let result;
+          try { result = planCSV(rows.slice(1), v); } catch(e) { LD.toast(e.message, 'warn'); return false; }
+          const { entries, skip } = result, n = entries.length;
+          LD.db.putMany(entries.map(x => ['transactions', x]));
           LD.toast(LD.faNum(n) + ' تراکنش وارد شد' + (skip ? ' (' + LD.faNum(skip) + ' ردیف تکراری/نامعتبر رد شد)' : ''));
           LD.router.go('transactions');
         },
@@ -295,7 +310,7 @@
           const box = h('div.set-grid.three');
           [['USD', 'دلار'], ['EUR', 'یورو'], ['GOLD', 'هر گرم طلای ۱۸ عیار']].forEach(([k, l]) => {
             const i = h('input', { type: 'text', inputMode: 'decimal', value: s.rates[k] ? LD.fmt(s.rates[k]) : '' });
-            i.addEventListener('change', () => LD.db.setSettings({ rates: Object.assign({}, LD.state.data.settings.rates, { [k]: LD.parseNum(i.value) }) }));
+            i.addEventListener('change', () => { const n = LD.strictNum(i.value); if (!F.nonnegative(n)) { LD.toast('نرخ نامعتبر است', 'warn'); i.value = LD.fmt(LD.state.data.settings.rates[k]); return; } LD.db.setSettings({ rates: { ...LD.state.data.settings.rates, [k]: n ?? 0 } }); });
             box.append(h('label.field', h('span.lbl', l + ' (تومان)'), i));
           });
           return box;

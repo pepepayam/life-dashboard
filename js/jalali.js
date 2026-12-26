@@ -71,6 +71,7 @@
       const m = LD.enNum(s).trim().match(/^(\d{2,4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
       if (!m) return null;
       let jy = +m[1]; if (jy < 100) jy += 1400;
+      if (jy < 1 || jy >= 3178) return null;
       const jm = +m[2], jd = +m[3];
       if (jm < 1 || jm > 12 || jd < 1 || jd > J.monthLength(jy, jm)) return null;
       return J.toISO(jy, jm, jd);

@@ -28,7 +28,7 @@
     ],
     extra: (v) => {
       const out = h('p.hint-box');
-      const upd = () => { const f = F.lotFee(v); out.textContent = v.inDate ? `مدت: ${LD.faNum(f.days)} روز — کرایه تا ${v.outDate ? 'خروج' : 'امروز'}: ${LD.money(f.fee)} تومان` : ''; };
+      const upd = () => { const f = F.lotFee(v); out.textContent = v.stockOnly ? 'این رکورد صرفاً موجودی آماری است؛ کرایه از روی گزارش خلاصه قابل محاسبه نیست.' : v.inDate ? `مدت: ${LD.faNum(f.days)} روز — کرایه تا ${v.outDate ? 'خروج' : 'امروز'}: ${LD.money(f.fee)} تومان` : ''; };
       upd(); setTimeout(() => out.closest('.modal').addEventListener('input', upd), 0); setTimeout(() => out.closest('.modal').addEventListener('click', () => setTimeout(upd, 50)), 0);
       return out;
     },
@@ -44,11 +44,8 @@
       value: { cartons: lot.cartons, weightKg: lot.weightKg },
       extra: () => h('p.muted.small', 'اگر کمتر از کل محموله را خارج کنید، محموله به دو قسمت تقسیم می‌شود.'),
       onSave: (v) => {
-        const partial = (Number(v.cartons) || 0) < (Number(lot.cartons) || 0) || (Number(v.weightKg) || 0) < (Number(lot.weightKg) || 0);
-        if (partial) {
-          LD.db.put('csLots', Object.assign({}, lot, { id: undefined, createdAt: undefined, cartons: v.cartons, weightKg: v.weightKg, outDate: v.outDate, note: (lot.note || '') + ' (خروج بخشی)' }));
-          LD.db.put('csLots', { id: lot.id, cartons: (Number(lot.cartons) || 0) - (Number(v.cartons) || 0), weightKg: (Number(lot.weightKg) || 0) - (Number(v.weightKg) || 0) });
-        } else LD.db.put('csLots', { id: lot.id, outDate: v.outDate });
+        const error = F.exitLot(lot.id, v);
+        if (error) { LD.toast(error, 'warn'); return false; }
         LD.toast('خروج ثبت شد'); LD.router.refresh();
       },
     });
@@ -72,8 +69,9 @@
           { label: 'ورود', get: (l) => J.fmt(l.inDate) }, { label: 'خروج', get: (l) => l.outDate ? J.fmt(l.outDate) : 'در انبار' },
           { label: 'مقدار', get: (l) => [l.cartons ? LD.fmt(l.cartons) + ' کارتن' : '', l.weightKg ? LD.fmt(l.weightKg) + ' کیلو' : ''].filter(Boolean).join(' / ') },
           { label: 'روز', num: true, get: (l) => LD.fmt(F.lotFee(l).days) },
-          { label: 'کرایه', num: true, get: (l) => LD.money(F.lotFee(l).fee) },
+          { label: 'کرایه', num: true, get: (l) => l.stockOnly ? 'نیازمند تطبیق' : LD.money(F.lotFee(l).fee) },
         ] }),
+        s.lots.some(l=>l.importKey) ? h('p.warn','کرایه محموله‌های آماری در جمع نیست؛ سوابق واردشده نیازمند تطبیق دستی با قرارداد واقعی هستند.') : null,
         h('h4', 'پرداخت‌ها'),
         ui.table({ rows: s.pays, empty: 'پرداختی ثبت نشده', cols: [{ label: 'تاریخ', get: (x) => J.fmt(x.date) }, { label: 'شرح', get: (x) => x.desc || '—' }, { label: 'مبلغ', num: true, get: (x) => LD.money(x.amount) }] }),
         h('div.kpis.sm', ui.kpi('جمع کرایه', LD.money(s.fees)), ui.kpi('پرداخت‌شده', LD.money(s.paid)), ui.kpi('مانده بدهی مشتری', LD.money(s.balance), null, s.balance > 0 ? 'bad' : 'good')));
@@ -85,7 +83,7 @@
     },
     render(el) {
       const tab = sessionStorage.getItem('ld.cstab') || 'stock';
-      const lots = LD.db.list('csLots'), active = lots.filter((l) => !l.outDate || l.outDate > LD.todayISO());
+      const lots = LD.db.list('csLots'), active = F.activeLots();
       const recv = F.coldstoreReceivables();
       const t = J.toJalali(LD.todayISO()), [mf, mt] = J.monthRange(t.jy, t.jm);
       const p = F.pnl({ from: mf, to: mt, unitId: 'coldstore' });
@@ -137,8 +135,8 @@
     { label: 'مقدار', get: (l) => [l.cartons ? LD.fmt(l.cartons) + ' کارتن' : '', l.weightKg ? LD.fmt(l.weightKg) + ' kg' : ''].filter(Boolean).join(' / ') || '—' },
     { label: 'ورود', get: (l) => J.fmt(l.inDate) },
     { label: 'روز', num: true, get: (l) => LD.fmt(F.lotFee(l).days) },
-    { label: 'کرایه', num: true, get: (l) => LD.money(F.lotFee(l).fee) },
-    { label: '', get: (l) => l.outDate ? ui.badge('خارج شد ' + J.fmt(l.outDate)) : h('button.btn.sm', { onclick: (e) => { e.stopPropagation(); exitLot(l); } }, 'خروج') },
+    { label: 'کرایه', num: true, get: (l) => l.stockOnly ? 'نیازمند تطبیق' : LD.money(F.lotFee(l).fee) },
+    { label: '', get: (l) => l.stockOnly ? ui.badge('صرفاً آماری') : l.outDate ? ui.badge('خارج شد ' + J.fmt(l.outDate)) : h('button.btn.sm', { onclick: (e) => { e.stopPropagation(); exitLot(l); } }, 'خروج') },
   ] });
   /* ورود «گزارش خلاصه وضعیت قراردادها» نرم‌افزار سردخانه (خروجی Excel XML)؛ با هر بار ورود، محموله‌ها هم‌گام می‌شوند */
   function parseReport(xml) {
@@ -148,47 +146,67 @@
       const c = [...r.matchAll(/<Data[^>]*>([\s\S]*?)<\/Data>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim());
       // ستون‌ها: جعبه مانده، تناژ مانده، جعبه خروجی، تناژ خروجی، جعبه ورودی، تناژ ورودی، پارتیشن، مشتری، شماره قرارداد
       if (c.length !== 9 || !/^\d+$/.test(LD.enNum(c[8])) || !c[7] || /^\d/.test(c[7])) continue;
-      const n = (i) => LD.parseNum(c[i]);
+      const n = (i) => LD.strictNum(c[i]);
       rows.push({ boxLeft: n(0), kgLeft: n(1), boxOut: n(2), kgOut: n(3), boxIn: n(4), kgIn: n(5), partition: LD.enNum(c[6]), name: LD.normalize(c[7]), contract: LD.enNum(c[8]) });
     }
     if (!rows.length) throw new Error('ردیف قراردادی در این فایل پیدا نشد؛ خروجی Excel (XML) «گزارش خلاصه وضعیت قراردادها» را انتخاب کنید');
-    return { date: (dm && J.parse(dm[1])) || LD.todayISO(), rows };
+    const date = dm && J.parse(dm[1]);
+    if (!date) throw new Error('تاریخ گزارش معتبر نیست');
+    return { date, rows };
   }
   function applyReport(rep, dry) {
-    const st = { people: 0, add: 0, upd: 0, out: 0 }, made = {};
-    const key = (r) => r.contract + '/' + r.partition;
-    const byKey = new Map(LD.db.list('csLots').filter((l) => l.importKey).map((l) => [l.importKey, l]));
-    const person = (name) => LD.db.list('people').find((p) => LD.normalize(p.name) === name);
+    const st = { people: 0, add: 0, upd: 0, out: 0 }, made = new Map(), entries = [], seen = new Set();
+    const key = r => r.contract + '/' + r.partition;
+    if (!F.validDate(rep.date) || rep.date > LD.todayISO()) throw new Error('تاریخ گزارش نامعتبر است');
+    const existing = LD.db.list('csLots').filter(l => l.importKey);
     for (const r of rep.rows) {
-      let pid = (person(r.name) || {}).id || made[r.name];
-      if (!pid) { st.people++; pid = made[r.name] = dry ? 'new' : LD.db.put('people', { name: r.name, role: 'customer', code: r.contract }); }
-      const left = r.boxLeft > 0 || r.kgLeft > 0, ex = byKey.get(key(r));
-      const f = { personId: pid, code: r.contract, partition: r.partition, cartons: r.boxLeft, weightKg: r.kgLeft, inCartons: r.boxIn, inKg: r.kgIn, importKey: key(r) };
-      if (!ex) {
-        if (!left) continue;
-        st.add++;
-        if (!dry) LD.db.put('csLots', Object.assign({ product: 'سیب', inDate: rep.date, basis: 'kg', billing: 'monthly', rate: LD.state.data.settings.csDefaultRate || 0, note: 'از گزارش نرم‌افزار سردخانه' }, f));
-      } else {
-        const closing = !left && !ex.outDate;
-        if (closing) st.out++; else st.upd++;
-        if (!dry) LD.db.put('csLots', Object.assign({ id: ex.id }, f, closing ? { outDate: rep.date } : {}));
+      const k = key(r);
+      if (seen.has(k)) throw new Error('قرارداد/پارتیشن تکراری در گزارش: ' + k);
+      seen.add(k);
+      if (![r.boxLeft,r.boxOut,r.boxIn].every(n=>n != null && F.whole(n)) || ![r.kgLeft,r.kgOut,r.kgIn].every(n=>n != null && F.nonnegative(n)) || r.boxLeft+r.boxOut !== r.boxIn || Math.abs(r.kgLeft+r.kgOut-r.kgIn)>0.01) throw new Error('مقادیر ورود، خروج و مانده ناسازگار: ' + k);
+      const matches = existing.filter(l=>l.importKey===k);
+      if (matches.length > 1) throw new Error('قرارداد مبهم؛ ابتدا تطبیق دستی: ' + k);
+      const ex = matches[0], left = r.boxLeft > 0 || r.kgLeft > 0;
+      if (ex) {
+        if (LD.normalize(F.personName(ex.personId)) !== r.name || (ex.reportDate || ex.inDate) > rep.date || (ex.outDate && left)) throw new Error('قرارداد تکراری/قدیمی یا فصل دیگر؛ تطبیق دستی: ' + k);
+        if (!ex.stockOnly) {
+          if (Number(ex.cartons||0)!==r.boxLeft || Number(ex.weightKg||0)!==r.kgLeft || (!ex.outDate && !left)) throw new Error('تغییر موجودی قرارداد کرایه‌دار نیازمند ثبت خروج واقعی است: ' + k);
+          continue;
+        }
+        const patch = {id:ex.id, reportDate:rep.date, inCartons:r.boxIn, inKg:r.kgIn};
+        if (left) { patch.cartons=r.boxLeft; patch.weightKg=r.kgLeft; st.upd++; }
+        else if (!ex.outDate) { patch.outDate=rep.date; st.out++; }
+        entries.push(['csLots',patch]);
+        continue;
       }
+      if (!left) continue;
+      let pid = made.get(r.name);
+      if (!pid) {
+        const people = LD.db.list('people').filter(p=>LD.normalize(p.name)===r.name);
+        if (people.length > 1) throw new Error('نام مشتری تکراری؛ ابتدا تطبیق دستی: '+r.name);
+        pid = people[0]?.id;
+        if (!pid) { pid=LD.uid(); st.people++; entries.push(['people',{id:pid,name:r.name,role:'customer',code:r.contract}]); }
+        made.set(r.name,pid);
+      }
+      st.add++;
+      entries.push(['csLots',{ personId:pid, code:r.contract, partition:r.partition, cartons:r.boxLeft, weightKg:r.kgLeft, inCartons:r.boxIn, inKg:r.kgIn, importKey:k, reportDate:rep.date, stockOnly:true, product:'سیب', inDate:rep.date, basis:'kg', billing:'monthly', rate:0, note:'صرفاً موجودی گزارش؛ تاریخ ورود واقعی و کرایه نامشخص' }]);
     }
-    const seen = new Set(rep.rows.map(key));
-    for (const l of byKey.values()) if (!l.outDate && !seen.has(l.importKey)) { st.out++; if (!dry) LD.db.put('csLots', { id: l.id, outDate: rep.date }); }
+    // Missing rows are not proof of exit. No mutations until every row has passed.
+    if (!dry) LD.db.putMany(entries);
     return st;
   }
+  LD.coldstoreImport = { parseReport, applyReport };
   const importReport = () => {
     const i = h('input', { type: 'file', accept: '.xml,.xls', style: { display: 'none' } });
     i.addEventListener('change', async () => {
       const file = i.files[0]; i.remove(); if (!file) return;
       let rep;
       try { rep = parseReport(await file.text()); } catch (e) { LD.toast(e.message, 'warn'); return; }
-      const s = applyReport(rep, true);
+      let s; try { s = applyReport(rep, true); } catch (e) { LD.toast(e.message, 'warn'); return; }
       const msg = `گزارش ${J.fmt(rep.date)} — ${LD.faNum(rep.rows.length)} ردیف، ${LD.fmt(LD.sum(rep.rows, (r) => r.kgLeft) / 1000, 1)} تن موجودی:\n`
-        + `${LD.faNum(s.people)} مشتری جدید، ${LD.faNum(s.add)} محموله جدید، ${LD.faNum(s.upd)} به‌روزرسانی، ${LD.faNum(s.out)} خروج کامل. وارد شود؟`;
+        + `${LD.faNum(s.people)} مشتری جدید، ${LD.faNum(s.add)} محموله صرفاً آماری جدید، ${LD.faNum(s.upd)} به‌روزرسانی، ${LD.faNum(s.out)} خروج کامل. وارد شود؟`;
       if (!(await ui.confirm(msg, 'ورود آمار', false))) return;
-      applyReport(rep, false);
+      try { applyReport(rep, false); } catch (e) { LD.toast(e.message, 'warn'); return; }
       LD.toast('آمار سردخانه وارد شد'); LD.router.refresh();
     });
     document.body.append(i); i.click();
@@ -216,9 +234,9 @@
       { k: 'accountId', label: 'واریز به حساب', type: 'ref', ref: 'accounts', empty: '—', half: true },
       { k: 'note', label: 'یادداشت' },
     ],
-    validate: (v) => !(Number(v.cash) || Number(v.card) || Number(v.online)) ? 'حداقل یک مبلغ فروش وارد کنید' : null,
+    validate: (v) => F.validate('cafeSales', v),
   });
-  const saleTotal = (s) => (Number(s.cash) || 0) + (Number(s.card) || 0) + (Number(s.online) || 0);
+  const saleTotal = s => F.saleTotal(s);
   LD.pages.cafe = {
     title: 'کافه',
     editSale: (r) => salePage.edit(r || {}),
@@ -227,6 +245,7 @@
       const [from, to] = LD.periodRange(st);
       const sales = LD.db.list('cafeSales').filter((s) => (!from || s.date >= from) && (!to || s.date <= to)).sort((a, b) => b.date.localeCompare(a.date));
       const p = F.pnl({ from, to, unitId: 'cafe' });
+      const daily = F.dailySales(sales);
       const total = LD.sum(sales, saleTotal);
       const food = LD.sum(p.exp.filter((x) => F.catName(x.categoryId) === 'مواد اولیه'), (x) => x.amount);
       const custs = LD.sum(sales, (s) => s.customers);
@@ -236,7 +255,7 @@
         h('button.btn.primary', { onclick: () => salePage.edit() }, ui.icon('plus', 16), ' فروش امروز')),
         h('div.kpis.sm',
           ui.kpi('فروش دوره', LD.money(total, true)),
-          ui.kpi('میانگین فروش روزانه', LD.money(sales.length ? total / sales.length : 0, true), LD.fmt(sales.length) + ' روز ثبت‌شده'),
+          ui.kpi('میانگین فروش روزانه', LD.money(daily.length ? total / daily.length : 0, true), LD.fmt(daily.length) + ' روز ثبت‌شده'),
           ui.kpi('هزینه‌های کافه', LD.money(p.expense, true)),
           ui.kpi('سود خالص', LD.money(p.net, true), null, p.net >= 0 ? 'good' : 'bad'),
           ui.kpi('نسبت مواد اولیه به فروش', total ? LD.pct(food / total) : '—', 'هدف معمول: ۲۵ تا ۳۵٪', total && food / total > 0.38 ? 'bad' : ''),
@@ -250,10 +269,10 @@
         { label: 'آنلاین', num: true, get: (s) => LD.money(s.online || 0) }, { label: 'جمع', num: true, get: (s) => h('b', LD.money(saleTotal(s))) },
       ] })));
       requestAnimationFrame(() => {
-        const asc = sales.slice(0, 31).reverse();
+        const asc = daily.slice(-31);
         LD.chart.bars(c1, { labels: asc.map((s) => LD.faNum(J.toJalali(s.date).jd)), series: [{ name: 'فروش', values: asc.map(saleTotal), color: 'var(--s3)' }] });
         const order = ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه'];
-        const byW = LD.groupBy(sales, (s) => J.weekday(s.date));
+        const byW = LD.groupBy(daily, (s) => J.weekday(s.date));
         LD.chart.bars(c2, { labels: order, series: [{ name: 'میانگین', values: order.map((d) => byW[d] ? LD.sum(byW[d], saleTotal) / byW[d].length : 0), color: 'var(--s3)' }] });
       });
     },

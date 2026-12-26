@@ -8,7 +8,105 @@ LD.J.addMonths = (iso, n) => {
 };
 
 LD.fin = {
-  rate(cur) { if (!cur || cur === 'IRT') return 1; return Number(LD.state.data.settings.rates[cur]) || 0; },
+  rate(cur) { if (!cur || cur === 'IRT') return 1; const n = Number(LD.state.data.settings.rates[cur]); return Number.isFinite(n) && n > 0 ? n : 0; },
+  isForeign(id) { const a = LD.db.get('accounts', id); return !!(a && a.currency && a.currency !== 'IRT'); },
+  positive(n) { return n !== '' && n != null && Number.isFinite(Number(n)) && Number(n) > 0 && Number(n) <= Number.MAX_SAFE_INTEGER; },
+  nonnegative(n) { return n == null || n === '' || (Number.isFinite(Number(n)) && Number(n) >= 0 && Number(n) <= Number.MAX_SAFE_INTEGER); },
+  whole(n) { return this.nonnegative(n) && Number.isSafeInteger(Number(n || 0)); },
+  validDate(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s; },
+  validate(col, v) {
+    const pos = n => this.positive(n), nn = n => this.nonnegative(n), whole = n => this.whole(n);
+    const badAmount = 'مقدار یا مبلغ نامعتبر است';
+    if (['transactions','cheques','debts'].includes(col) && !pos(v.amount)) return badAmount;
+    if (col === 'transactions') {
+      if (!['income','expense','transfer'].includes(v.type) || !this.validDate(v.date)) return 'نوع یا تاریخ تراکنش نامعتبر است';
+      if (v.accountId && !LD.db.get('accounts', v.accountId)) return 'حساب نامعتبر است';
+      if (this.isForeign(v.accountId) && !pos(v.accountAmount)) return 'مقدار واقعی به واحد حساب ارزی را وارد کنید';
+      if (v.type === 'transfer') {
+        if (!v.accountId || !v.toAccountId || v.accountId === v.toAccountId || !LD.db.get('accounts', v.toAccountId)) return 'دو حساب متفاوت برای انتقال انتخاب کنید';
+        if (this.isForeign(v.toAccountId) && !pos(v.toAmount)) return 'مقدار واقعی به واحد حساب مقصد را وارد کنید';
+        const a = LD.db.get('accounts', v.accountId), b = LD.db.get('accounts', v.toAccountId);
+        if ((a.currency || 'IRT') === (b.currency || 'IRT') && this.isForeign(a.id) && Number(v.accountAmount) !== Number(v.toAmount)) return 'در انتقال هم‌ارز مبالغ دو حساب باید یکسان باشد؛ کارمزد را جدا ثبت کنید';
+      }
+      const old = v.id && LD.db.get(col, v.id);
+      if (old?.loanId && ['amount','type','unitId','accountId','accountAmount','date'].some(k => String(old[k] ?? '') !== String(v[k] ?? ''))) return 'اطلاعات مالی قسط پیوندخورده قابل تغییر نیست؛ ابتدا با پشتیبان بررسی کنید';
+    }
+    if (col === 'accounts') {
+      if (v.opening !== '' && v.opening != null && !Number.isFinite(Number(v.opening))) return badAmount;
+      const old = v.id && LD.db.get(col, v.id);
+      if (old && (old.currency || 'IRT') !== (v.currency || 'IRT') && this.flows().some(x => x.accountId === old.id || x.toAccountId === old.id)) return 'واحد حساب دارای تراکنش تغییرپذیر نیست؛ حساب تازه بسازید';
+    }
+    if (['cheques','cafeSales'].includes(col) && this.isForeign(v.accountId)) return 'این فرم فقط حساب تومانی می‌پذیرد؛ برای ارز از تراکنش استفاده کنید';
+    if (col === 'cheques' && (!this.validDate(v.dueDate) || (v.status === 'cleared' && !this.validDate(v.clearedDate)))) return 'تاریخ سررسید و در صورت وصول، تاریخ واقعی وصول را وارد کنید';
+    if (col === 'loans') {
+      if (!pos(v.installment) || !nn(v.principal) || !whole(v.count) || !pos(v.count) || !whole(v.paidCount) || Number(v.paidCount || 0) > Number(v.count) || Number(v.count) > 1200 || !this.validDate(v.firstDue)) return 'مبلغ، تعداد اقساط (۱ تا ۱۲۰۰)، تعداد پرداخت‌شده و تاریخ را بررسی کنید';
+      const linked = LD.db.list('transactions').filter(t => t.loanId === v.id);
+      if (linked.some(t => t.installmentNo > Number(v.paidCount || 0))) return 'تعداد اقساط کمتر از پرداخت‌های ثبت‌شده است';
+    }
+    if (col === 'assets' && (!nn(v.qty) || !nn(v.value) || !nn(v.buyPrice))) return badAmount;
+    if (col === 'csLots') {
+      if (!nn(v.weightKg) || !whole(v.cartons) || !nn(v.rate) || !this.validDate(v.inDate) || (v.outDate && (!this.validDate(v.outDate) || v.outDate < v.inDate))) return 'وزن، تعداد، نرخ و تاریخ ورود/خروج را بررسی کنید';
+      if (!v.stockOnly && ((v.basis === 'kg' && !pos(v.weightKg)) || (v.basis === 'carton' && !pos(v.cartons)))) return 'مقدار مبنای کرایه باید مثبت باشد';
+    }
+    if (col === 'cafeSales' && (!this.validDate(v.date) || !whole(v.customers) || ![v.cash,v.card,v.online].every(nn) || !pos(this.saleTotal(v)))) return 'تاریخ، تعداد مشتری و مبالغ غیرمنفی فروش را بررسی کنید';
+    return null;
+  },
+  saveRecord(col, v) {
+    const error = this.validate(col, v); if (error) return error;
+    const record = { ...v };
+    if (col === 'transactions') {
+      if (!this.isForeign(record.accountId)) record.accountAmount = null;
+      if (record.type !== 'transfer') { record.toAccountId = ''; record.toAmount = null; }
+      else if (!this.isForeign(record.toAccountId)) record.toAmount = Number(record.amount);
+    }
+    if (col === 'loans' && Number(record.paidCount || 0) === Number(record.count)) record.closed = true;
+    LD.db.put(col, record); return null;
+  },
+  payInstallment(id, expected, v) {
+    const l = LD.db.get('loans', id);
+    if (!l || l.closed || !this.loanInfo(l).left || Number(l.paidCount || 0) !== expected) return 'وضعیت وام تغییر کرده است؛ فرم را دوباره باز کنید';
+    if (v.type !== 'expense' || Number(v.amount) !== Number(l.installment) || v.unitId !== l.unitId) return 'پرداخت باید هزینه‌ای به مبلغ دقیق قسط و واحد وام باشد';
+    const error = this.validate('transactions', v); if (error) return error;
+    const no = expected + 1, txId = 'installment:' + id + ':' + no;
+    if (LD.db.get('transactions', txId)) return 'این قسط قبلاً ثبت شده است';
+    LD.db.putMany([['transactions', { ...v, id: txId, loanId: id, installmentNo: no, accountAmount: this.isForeign(v.accountId) ? Number(v.accountAmount) : null, toAccountId: '', toAmount: null }], ['loans', { id, paidCount: no, closed: no === Number(l.count) }]]);
+    return null;
+  },
+  saleTotal(s) { return (Number(s.cash) || 0) + (Number(s.card) || 0) + (Number(s.online) || 0); },
+  dailySales(sales) {
+    return Object.entries(LD.groupBy(sales, s => s.date)).map(([date, rows]) => ({ date, cash: LD.sum(rows,s=>s.cash), card: LD.sum(rows,s=>s.card), online: LD.sum(rows,s=>s.online), customers: LD.sum(rows,s=>s.customers) })).sort((a,b)=>a.date.localeCompare(b.date));
+  },
+  activeLots(asOf = LD.todayISO()) { return LD.state.data.csLots.filter(l => l.inDate <= asOf && (!l.outDate || l.outDate > asOf)); },
+  exitLot(id, v) {
+    const l = LD.db.get('csLots', id);
+    if (!l || l.outDate || l.stockOnly || l.importKey) return 'خروج محموله واردشده از گزارش یا بسته‌شده باید پس از تطبیق دستی انجام شود';
+    if (!this.validDate(v.outDate) || v.outDate < l.inDate || v.outDate > LD.todayISO() || !this.whole(v.cartons) || !this.nonnegative(v.weightKg)) return 'تاریخ یا مقدار خروج معتبر نیست';
+    const c = Number(v.cartons || 0), w = Number(v.weightKg || 0), lc = Number(l.cartons || 0), lw = Number(l.weightKg || 0);
+    if ((!c && !w) || c > lc || w > lw || (lc && lw && (!c || !w || (c === lc) !== (w === lw)))) return 'مقدار خروج بیش از موجودی یا ناسازگار است';
+    if (c === lc && w === lw) LD.db.put('csLots', { id, outDate: v.outDate });
+    else {
+      if (l.basis === 'fixed') return 'خروج جزئی با کرایه ثابت نیازمند تعیین کرایه دستی است';
+      LD.db.putMany([['csLots', { ...l, id: undefined, createdAt: undefined, cartons: c, weightKg: w, outDate: v.outDate }], ['csLots', { id, cartons: lc-c, weightKg: lw-w }]]);
+    }
+    return null;
+  },
+  audit() {
+    const d = LD.state.data, issues = [];
+    for (const a of d.accounts) if (!a.archived && this.isForeign(a.id)) {
+      if (!this.rate(a.currency)) issues.push('نرخ تبدیل حساب «' + a.name + '» ثبت نشده؛ ارزش تومانی ناقص است');
+      if (this.flows().some(x => (x.accountId === a.id && !this.positive(x.accountAmount)) || (x.type === 'transfer' && x.toAccountId === a.id && !this.positive(x.toAmount)))) issues.push('حساب «' + a.name + '» دارای گردش ارزی قدیمی بدون مقدار واقعی است؛ مانده نیازمند تطبیق است');
+    }
+    for (const a of d.assets) if (!a.sold && a.currency && !this.rate(a.currency)) issues.push('نرخ دارایی «' + a.name + '» ثبت نشده است');
+    for (const t of d.transactions) if (this.validate('transactions',t)) issues.push('تراکنش «'+(t.desc||t.id)+'» نیازمند تطبیق است');
+    if (d.csLots.some(l => l.importKey)) issues.push('محموله‌های واردشده از گزارش سردخانه نیازمند تطبیق تاریخ و کرایه با قرارداد هستند؛ محموله‌های صرفاً آماری در مطالبات نیستند');
+    for (const l of d.loans) if (this.validate('loans', l)) issues.push('وام «' + l.title + '» نیازمند بررسی است');
+    for (const l of d.loans) if (l.closed && this.loanInfo(l).left) issues.push('وام «' + l.title + '» بسته شده ولی اقساط باقیمانده دارد؛ بررسی تسویه دستی');
+    for (const t of d.transactions.filter(t=>t.loanId)) {
+      const l = LD.db.get('loans',t.loanId);
+      if (!l || Number(l.paidCount || 0)<t.installmentNo || t.type!=='expense') issues.push('پرداخت قسط پیوندخورده «'+(t.desc||t.id)+'» نیازمند تطبیق است');
+    }
+    return issues;
+  },
 
   /* همه جریان‌های پولی: تراکنش‌ها + فروش روزانه کافه + چک‌های وصول/پاس‌شده */
   flows() {
@@ -16,7 +114,7 @@ LD.fin = {
     for (const t of d.transactions) out.push(Object.assign({ src: 'tx' }, t, { amount: Number(t.amount) || 0 }));
     const saleCat = d.categories.find((c) => c.unitId === 'cafe' && c.type === 'income' && c.name === 'فروش');
     for (const s of d.cafeSales) {
-      const amt = (Number(s.cash) || 0) + (Number(s.card) || 0) + (Number(s.online) || 0);
+      const amt = this.saleTotal(s);
       out.push({ src: 'cafe', id: s.id, date: s.date, type: 'income', amount: amt, unitId: 'cafe', categoryId: saleCat && saleCat.id, accountId: s.accountId, desc: 'فروش روزانه کافه', tags: [] });
     }
     for (const c of d.cheques) if (c.status === 'cleared') {
@@ -36,13 +134,14 @@ LD.fin = {
       (!f.q || LD.normalize((x.desc || '') + ' ' + (x.tags || []).join(' ')).includes(LD.normalize(f.q))));
   },
 
-  accountBalance(acc, upTo) {
+  accountBalance(acc, upTo = LD.todayISO()) {
     let b = Number(acc.opening) || 0;
     for (const x of this.flows()) {
       if (upTo && x.date > upTo) continue;
-      if (x.type === 'income' && x.accountId === acc.id) b += x.amount;
-      else if (x.type === 'expense' && x.accountId === acc.id) b -= x.amount;
-      else if (x.type === 'transfer') { if (x.accountId === acc.id) b -= x.amount; if (x.toAccountId === acc.id) b += (Number(x.toAmount) || x.amount); }
+      const source = acc.currency && acc.currency !== 'IRT' && this.positive(x.accountAmount) ? Number(x.accountAmount) : x.amount;
+      if (x.type === 'income' && x.accountId === acc.id) b += source;
+      else if (x.type === 'expense' && x.accountId === acc.id) b -= source;
+      else if (x.type === 'transfer') { if (x.accountId === acc.id) b -= source; if (x.toAccountId === acc.id) b += (this.positive(x.toAmount) ? Number(x.toAmount) : x.amount); }
     }
     return b;
   },
@@ -62,7 +161,7 @@ LD.fin = {
     const keys = months || LD.J.lastMonths(12);
     const fl = this.filter(this.flows(), f);
     const m = {}; keys.forEach((k) => (m[k] = { income: 0, expense: 0 }));
-    for (const x of fl) { if (x.type === 'transfer') continue; const k = LD.J.monthKey(x.date); if (m[k]) m[k][x.type] += x.amount; }
+    for (const x of fl) { if (!['income','expense'].includes(x.type)) continue; const k = LD.J.monthKey(x.date); if (m[k]) m[k][x.type] += x.amount; }
     return keys.map((k) => ({ key: k, label: LD.J.monthLabel(k), income: m[k].income, expense: m[k].expense, net: m[k].income - m[k].expense }));
   },
 
@@ -75,15 +174,38 @@ LD.fin = {
   accountName(id) { const a = LD.db.get('accounts', id); return a ? a.name : '—'; },
   projectName(id) { const p = LD.db.get('projects', id); return p ? p.name : '—'; },
 
+  // Current cash + expected remaining routine flows + outstanding commitments.
+  cashForecast(unit = 'all', today = LD.todayISO()) {
+    const d=LD.state.data, inUnit=x=>unit==='all'||x.unitId===unit;
+    const j=LD.J.toJalali(today), first=LD.J.toISO(j.jy,j.jm,1), last=LD.addDays(first,-1);
+    const keys=LD.J.lastMonths(3,last), normal=this.flows().filter(x=>inUnit(x)&&x.src!=='cheque'&&!x.loanId&&x.date<=last&&keys.includes(LD.J.monthKey(x.date)));
+    const avg=LD.sum(normal,x=>x.type==='income'?x.amount:x.type==='expense'?-x.amount:0)/3;
+    let closing=LD.sum(d.accounts.filter(a=>!a.archived&&inUnit(a)),a=>this.accountBalance(a,today)*this.rate(a.currency));
+    const months=[0,1,2].map(i=>{
+      const k=LD.J.monthKey(LD.J.addMonths(first,i)), [y,m]=k.split('-').map(Number), [a,b]=LD.J.monthRange(y,m);
+      const includes=date=>this.validDate(date)&&date<=b&&(i===0||date>=a);
+      const chIn=LD.sum(d.cheques.filter(c=>inUnit(c)&&c.status==='pending'&&c.direction==='in'&&includes(c.dueDate)),c=>c.amount);
+      const chOut=LD.sum(d.cheques.filter(c=>inUnit(c)&&c.status==='pending'&&c.direction==='out'&&includes(c.dueDate)),c=>c.amount);
+      let loans=0;
+      for(const l of d.loans.filter(l=>inUnit(l)&&!l.closed&&this.validDate(l.firstDue))){
+        const n=this.loanInfo(l);
+        for(let k=0;k<n.left;k++) if(includes(LD.J.addMonths(l.firstDue,Math.max(0,Math.floor(Number(l.paidCount)||0))+k)))loans+=Number(l.installment)||0;
+      }
+      const base=i===0?avg*Math.max(0,LD.daysBetween(today,b))/(LD.daysBetween(a,b)+1):avg;
+      const net=base+chIn-chOut-loans;closing+=net;
+      return {label:LD.J.monthLabel(k),chIn,chOut,loans,base,net,closing};
+    });
+    return {avg,months};
+  },
   /* ---- وام ---- */
   loanInfo(l) {
-    const n = Number(l.count) || 0, paid = Number(l.paidCount) || 0, amt = Number(l.installment) || 0;
-    return { remaining: Math.max(0, n - paid) * amt, next: paid < n && l.firstDue ? LD.J.addMonths(l.firstDue, paid) : null, left: Math.max(0, n - paid) };
+    const n = Math.min(1200, Math.max(0, Math.floor(Number(l.count) || 0))), paid = Math.min(n, Math.max(0, Math.floor(Number(l.paidCount) || 0))), amt = this.positive(l.installment) ? Number(l.installment) : 0;
+    return { remaining: Math.max(0, n - paid) * amt, next: paid < n && this.validDate(l.firstDue) ? LD.J.addMonths(l.firstDue, paid) : null, left: Math.max(0, n - paid) };
   },
 
   /* ---- سردخانه ---- */
   lotFee(lot, asOf = LD.todayISO()) {
-    if (!lot.inDate) return { days: 0, months: 0, fee: 0 };
+    if (lot.stockOnly || !lot.inDate || lot.inDate > asOf || (lot.outDate && lot.outDate < lot.inDate)) return { days: 0, months: 0, fee: 0 };
     const end = lot.outDate && lot.outDate < asOf ? lot.outDate : asOf;
     const days = Math.max(1, LD.daysBetween(lot.inDate, end) + 1);
     const months = lot.billing === 'daily' ? days / 30 : Math.max(1, Math.ceil(days / 30));
@@ -93,7 +215,7 @@ LD.fin = {
   customerStatement(personId) {
     const lots = LD.state.data.csLots.filter((l) => l.personId === personId);
     const fees = LD.sum(lots, (l) => this.lotFee(l).fee);
-    const pays = this.flows().filter((x) => x.type === 'income' && x.personId === personId && x.unitId === 'coldstore');
+    const pays = this.flows().filter((x) => x.type === 'income' && x.personId === personId && x.unitId === 'coldstore' && x.date <= LD.todayISO());
     const paid = LD.sum(pays, (x) => x.amount);
     return { lots, fees, paid, balance: fees - paid, pays };
   },
@@ -117,7 +239,7 @@ LD.fin = {
   balanceSheet() {
     const d = LD.state.data;
     const cash = this.accountsTotal();
-    const assets = LD.sum(d.assets.filter((a) => !a.sold), (a) => (Number(a.value) || 0) * (a.currency ? this.rate(a.currency) : 1) * (Number(a.qty) || 1));
+    const assets = LD.sum(d.assets.filter((a) => !a.sold), (a) => (Number(a.value) || 0) * (a.currency ? this.rate(a.currency) : 1) * (a.qty == null || a.qty === '' ? 1 : Number(a.qty)));
     const recvDebts = LD.sum(d.debts.filter((x) => x.direction === 'receivable' && !x.settled), (x) => x.amount);
     const recvCheques = LD.sum(d.cheques.filter((c) => c.direction === 'in' && c.status === 'pending'), (c) => c.amount);
     const recvCold = LD.sum(this.coldstoreReceivables(), (s) => s.balance);
