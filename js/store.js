@@ -173,12 +173,13 @@ LD.backends = {
 LD.backend = () => LD.backends[LD.state.backend];
 
 /* بارگذاری: متن فایل را رمزگشایی می‌کند */
-LD.openText = async (text, password) => {
-  const { data, session } = await LD.crypto.decrypt(text, { session: LD.state.session, password });
-  LD.state.data = LD.upgrade(data);
+LD.openText = async (text, password, validated = null) => {
+  const { data, session } = validated || await LD.crypto.decrypt(text, { session: LD.state.session, password });
+  const upgraded = LD.upgrade(data);
+  await LD.idb.set('cache', text);
+  LD.state.data = upgraded;
   LD.state.session = session;
   LD.state.baseRev = data.meta.rev;
-  await LD.idb.set('cache', text);
 };
 
 LD.upgrade = (data) => {

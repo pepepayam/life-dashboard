@@ -4,14 +4,15 @@ LD.github = (() => {
   const API = 'https://api.github.com';
   const cfg = () => { try { return JSON.parse(localStorage.getItem('ld.github') || '{}'); } catch (e) { return {}; } };
   const setCfg = (p) => localStorage.setItem('ld.github', JSON.stringify(Object.assign(cfg(), p)));
-  const token = () => LD.idb.get('gh.token');
-  const shas = {}; // sha آخرین نسخه هر فایل برای PUT
+  const token = () => LD.credentials.get('gh.token');
+  const shas = Object.create(null); // sha آخرین نسخه هر فایل برای PUT
 
-  async function call(method, path, body) {
-    const t = await token();
+  async function call(method, path, body, candidate = null) {
+    const t = candidate || await token();
     if (!t) throw new Error('توکن GitHub وارد نشده');
     const r = await fetch(API + path, {
       method, cache: 'no-store',
+      redirect: 'error',
       headers: { Authorization: 'Bearer ' + t, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -20,47 +21,60 @@ LD.github = (() => {
     if (!r.ok) { let m = ''; try { m = (await r.json()).message; } catch (e) { /* */ } throw new Error('GitHub: ' + r.status + ' ' + m); }
     return r.status === 204 ? {} : r.json();
   }
-  const filePath = (name) => { const { owner, repo } = cfg(); return `/repos/${owner}/${repo}/contents/${name.split('/').map(encodeURIComponent).join('/')}`; };
+  const repositoryPath = ({ owner, repo }) => {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9-]*$/.test(owner || '') || !/^[a-zA-Z0-9_.-]+$/.test(repo || '') || ['.', '..'].includes(repo)) throw new Error('نام مخزن نامعتبر است');
+    return `/repos/${owner}/${repo}`;
+  };
+  const filePath = (name, c) => repositoryPath(c) + '/contents/' + name.split('/').map(encodeURIComponent).join('/');
   /* base64 امن برای یونیکد */
   const toB64 = (s) => { const b = new TextEncoder().encode(s); let o = ''; for (let i = 0; i < b.length; i += 0x8000) o += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(o); };
   const fromB64 = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g, '')), (c) => c.charCodeAt(0)));
 
-  async function read(name) {
-    const j = await call('GET', filePath(name) + '?t=' + Date.now());
-    if (!j) { delete shas[name]; return null; }
-    shas[name] = j.sha;
+  async function read(name, c = cfg(), t = null) {
+    const path = filePath(name, c);
+    const j = await call('GET', path + '?t=' + Date.now(), null, t);
+    if (!j) { delete shas[path]; return null; }
+    shas[path] = j.sha;
     if (j.content && j.encoding === 'base64' && j.content.length > 0) return fromB64(j.content);
     /* فایل‌های بزرگ‌تر از ۱ مگابایت: از blob بخوان */
-    const { owner, repo } = cfg();
-    const b = await call('GET', `/repos/${owner}/${repo}/git/blobs/${j.sha}`);
+    const b = await call('GET', repositoryPath(c) + '/git/blobs/' + encodeURIComponent(j.sha), null, t);
     return fromB64(b.content);
   }
   async function write(name, text) {
-    if (!(name in shas)) { try { await read(name); } catch (e) { /* */ } }
+    const c = cfg(), t = await token(), path = filePath(name, c);
+    if (!t) throw new Error('توکن GitHub وارد نشده');
+    const info = await call('GET', repositoryPath(c), null, t);
+    if (!info || info.private !== true) throw new Error('نوشتن فقط در مخزن خصوصی مجاز است');
+    if (!(path in shas)) await read(name, c, t);
     const body = { message: 'update ' + name + ' ' + new Date().toISOString(), content: toB64(text) };
-    if (shas[name]) body.sha = shas[name];
+    if (shas[path]) body.sha = shas[path];
     try {
-      const j = await call('PUT', filePath(name), body);
-      shas[name] = j.content.sha;
+      const j = await call('PUT', path, body, t);
+      shas[path] = j.content.sha;
     } catch (e) {
-      if (/409|422/.test(e.message)) { delete shas[name]; await read(name); throw new Error('فایل روی GitHub هم‌زمان تغییر کرد؛ دوباره ذخیره می‌شود'); }
+      if (/409|422/.test(e.message)) { delete shas[path]; await read(name, c, t); throw new Error('فایل روی GitHub هم‌زمان تغییر کرد؛ دوباره ذخیره می‌شود'); }
       throw e;
     }
   }
 
   /* اتصال: توکن + نام مخزن را بررسی می‌کند */
   async function connect(tok, repoFull) {
-    await LD.idb.set('gh.token', tok.trim());
-    const me = await call('GET', '/user');
-    let [owner, repo] = repoFull.includes('/') ? repoFull.split('/') : [me.login, repoFull];
-    setCfg({ owner, repo });
-    const info = await call('GET', `/repos/${owner}/${repo}`);
+    tok = tok.trim();
+    if (!tok) throw new Error('توکن GitHub وارد نشده');
+    const me = await call('GET', '/user', null, tok);
+    if (!me || !me.login) throw new Error('حساب GitHub شناسایی نشد');
+    const parts = repoFull.split('/');
+    if (parts.length > 2) throw new Error('نام مخزن نامعتبر است');
+    const [owner, repo] = parts.length === 2 ? parts : [me.login, parts[0]];
+    const info = await call('GET', repositoryPath({ owner, repo }), null, tok);
     if (!info) throw new Error('مخزن ' + owner + '/' + repo + ' پیدا نشد یا توکن به آن دسترسی ندارد');
-    if (!info.private) throw new Error('این مخزن عمومی است! برای امنیت فقط از مخزن خصوصی استفاده کنید');
-    setCfg({ connected: true });
+    if (info.private !== true) throw new Error('این مخزن عمومی است! برای امنیت فقط از مخزن خصوصی استفاده کنید');
+    await LD.credentials.set('gh.token', tok);
+    Object.keys(shas).forEach(k => delete shas[k]);
+    setCfg({ owner, repo, connected: true });
     return { owner, repo };
   }
-  async function logout() { await LD.idb.del('gh.token'); setCfg({ connected: false }); }
+  async function logout() { await LD.credentials.del('gh.token'); Object.keys(shas).forEach(k => delete shas[k]); setCfg({ connected: false }); }
 
   return { read, write, connect, logout, cfg, setCfg };
 })();
@@ -87,7 +101,7 @@ LD.backends.github = {
    تغییرات گوشی/دستگاه دیگر که در GitHub نوشته شده، قبل از ارسال ادغام می‌شود */
 LD.cloud = (() => {
   let busy = false, lastError = '';
-  const ready = async () => LD.github.cfg().connected && !!(await LD.idb.get('gh.token'));
+  const ready = async () => LD.github.cfg().connected && !!(await LD.credentials.get('gh.token'));
   const auto = () => LD.github.cfg().auto !== false;
   const waitSave = async () => { while (LD.state.saving) await new Promise((r) => setTimeout(r, 200)); };
 

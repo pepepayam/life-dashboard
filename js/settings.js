@@ -3,7 +3,7 @@
 (() => {
   const h = LD.h, ui = LD.ui, F = LD.fin, J = LD.J;
 
-  const csvCell = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const csvCell = (v) => { let s = String(v ?? ''); if (typeof v !== 'number' && /^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const toCSV = (rows) => '﻿' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
   function parseCSV(text) {
     const rows = []; let row = [], cur = '', q = false;
@@ -100,9 +100,9 @@
   async function changePassword() {
     ui.form({
       title: 'تغییر رمز عبور',
-      fields: [{ k: 'p1', label: 'رمز جدید (حداقل ۸ کاراکتر)', inputType: 'password', required: true, voice: false, autocomplete: 'new-password' }, { k: 'p2', label: 'تکرار رمز جدید', inputType: 'password', required: true, voice: false, autocomplete: 'new-password' }],
+      fields: [{ k: 'p1', label: 'رمز جدید (حداقل ۱۲ کاراکتر)', inputType: 'password', required: true, voice: false, autocomplete: 'new-password' }, { k: 'p2', label: 'تکرار رمز جدید', inputType: 'password', required: true, voice: false, autocomplete: 'new-password' }],
       onSave: async (v) => {
-        if (v.p1.length < 8) { LD.toast('رمز کوتاه است', 'warn'); return false; }
+        if (v.p1.length < 12) { LD.toast('رمز کوتاه است', 'warn'); return false; }
         if (v.p1 !== v.p2) { LD.toast('تکرار رمز یکسان نیست', 'warn'); return false; }
         LD.state.session = await LD.crypto.newSession(v.p1);
         LD.state.baseRev = null; LD.state.dirty = true;
@@ -170,7 +170,7 @@
       const msg = h('p.err');
       const btn = h('button.btn.primary', { onclick: async () => {
         msg.textContent = ''; btn.disabled = true;
-        try { await LD.github.connect(tok.value, repo.value.trim() || 'life-data'); LD.github.setCfg({ auto: true }); await LD.cloud.run(true); LD.router.refresh(); }
+        try { await LD.github.connect(tok.value, repo.value.trim() || 'life-data'); tok.value = ''; LD.github.setCfg({ auto: true }); await LD.cloud.run(true); LD.router.refresh(); }
         catch (e) { msg.textContent = e.message; btn.disabled = false; }
       } }, 'اتصال و پشتیبان‌گیری');
       return ui.card('پشتیبان ابری (GitHub)', h('div.set-grid',
@@ -240,7 +240,7 @@
         ui.card('امنیت', h('div.set-grid',
           h('div.btn-row', h('button.btn', { onclick: changePassword }, 'تغییر رمز عبور')),
           h('label.field', h('span.lbl', 'قفل خودکار پس از چند دقیقه بی‌کاری (۰ = هرگز)'), (() => { const i = h('input', { type: 'number', min: 0, value: s.autoLockMin }); i.addEventListener('change', () => LD.db.setSettings({ autoLockMin: Number(i.value) || 0 })); return i; })()),
-          h('p.muted.small', 'رمزنگاری: AES-256-GCM با کلید مشتق از رمز (PBKDF2، ۲۵۰ هزار تکرار). رمز عبور جایی ذخیره نمی‌شود و قابل بازیابی نیست؛ آن را فراموش نکنید.'))),
+          h('p.muted.small', 'رمزنگاری: AES-256-GCM با کلید مشتق از رمز (PBKDF2، ' + LD.fmt(LD.state.session.iter) + ' تکرار). برای رمزهای جدید ۶۰۰ هزار تکرار استفاده می‌شود. رمز عبور قابل بازیابی نیست.'))),
         ui.card('پشتیبان‌گیری، خروجی و ورود', h('div.btn-row',
           h('button.btn', { onclick: async () => LD.downloadFile('life-data-backup-' + LD.todayISO() + '.ldb', await LD.crypto.encrypt(LD.state.session, LD.state.data), 'application/octet-stream') }, 'دانلود پشتیبان رمزدار (.ldb)'),
           h('button.btn', { onclick: () => fileIn('.ldb', restoreLDB) }, 'بازیابی از پشتیبان'),
@@ -251,5 +251,5 @@
         h('p.muted.small.center', 'داشبورد زندگی — نسخه ۱٫۰ — همه داده‌ها فقط در فایل رمزگذاری‌شده شما نگه داشته می‌شود.'));
     },
   };
-  LD.settingsTools = { parseCSV, anyDate, exportCSV };
+  LD.settingsTools = { parseCSV, anyDate, exportCSV, csvCell };
 })();

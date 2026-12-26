@@ -51,6 +51,7 @@ LD.app = (() => {
       try {
         if (fsOk && mirror.checked && !(await LD.idb.get('dirHandle'))) { try { await LD.backends.folder.pick(); } catch (e) { if (e.name !== 'AbortError') throw e; } }
         await LD.github.connect(tok.value, repo.value.trim() || 'life-data');
+        tok.value = '';
         localStorage.setItem('ld.backend', 'github');
         unlock(true);
       } catch (e) { msg.textContent = e.message; btn.disabled = false; }
@@ -79,18 +80,16 @@ LD.app = (() => {
   function openFile() {
     const i = h('input', { type: 'file', accept: '.ldb', style: { display: 'none' } });
     i.addEventListener('change', async () => {
-      const f = i.files[0]; if (!f) return;
+      const f = i.files[0]; i.remove(); if (!f) return;
       const text = await f.text();
       try { LD.crypto.header(text); } catch (e) { LD.toast('این فایل داده داشبورد نیست', 'warn'); return; }
-      await LD.idb.set('cache', text);
-      localStorage.setItem('ld.backend', 'local');
-      unlock(false);
+      unlock(false, text);
     });
     document.body.append(i); i.click();
   }
 
-  async function unlock(interactiveFirst) {
-    const backend = localStorage.getItem('ld.backend');
+  async function unlock(interactiveFirst, importText = null) {
+    const backend = importText === null ? localStorage.getItem('ld.backend') : 'local';
     if (!backend || !LD.backends[backend]) return welcome();
     const be = LD.backends[backend];
     const name = await be.name().catch(() => '');
@@ -104,9 +103,9 @@ LD.app = (() => {
       msg.textContent = '';
       if (backend === 'folder') { const ok = await LD.backends.folder.ensurePermission(interactive); if (!ok) { msg.textContent = interactive ? 'اجازه دسترسی به پوشه داده نشد' : ''; return false; } }
       let readErr = null;
-      try { remoteText = await be.read(); }
+      try { remoteText = importText === null ? await be.read() : importText; }
       catch (e) { remoteText = null; readErr = e; }
-      cacheText = await LD.idb.get('cache');
+      cacheText = importText === null ? await LD.idb.get('cache') : null;
       if (readErr) {
         /* بدون دسترسی و بدون نسخه محلی، داشبورد خالی نساز (ممکن است داده روی سرور باشد) */
         if (!cacheText) { msg.textContent = 'دسترسی به محل داده ممکن نشد: ' + readErr.message + ' — اینترنت را بررسی و دوباره «باز کردن» را بزنید.'; loaded = false; return false; }
@@ -119,14 +118,16 @@ LD.app = (() => {
     };
 
     const go = async () => {
-      /* نسخه کپی در پوشه OneDrive: اجازه دسترسی را با همین کلیک بگیر */
-      if (backend === 'github' && (await LD.idb.get('dirHandle'))) { try { await LD.backends.folder.ensurePermission(true); } catch (e) { /* */ } }
-      if (!loaded && !(await load(true))) return;
-      if (!pw.value) { msg.textContent = 'رمز را وارد کنید'; return; }
-      btn.disabled = true; btn.textContent = 'در حال باز کردن…';
+      if (btn.disabled) return;
+      btn.disabled = true;
       try {
+        /* نسخه کپی در پوشه OneDrive: اجازه دسترسی را با همین کلیک بگیر */
+        if (backend === 'github' && (await LD.idb.get('dirHandle'))) { try { await LD.backends.folder.ensurePermission(true); } catch (e) { /* */ } }
+        if (!loaded && !(await load(true))) { btn.disabled = false; return; }
+        if (!pw.value) { msg.textContent = 'رمز را وارد کنید'; btn.disabled = false; return; }
+        btn.textContent = 'در حال باز کردن…';
         if (mode === 'create') {
-          if (pw.value.length < 8) throw new Error('رمز باید حداقل ۸ کاراکتر باشد');
+          if (pw.value.length < 12) throw new Error('رمز جدید باید حداقل ۱۲ کاراکتر باشد');
           if (pw.value !== pw2.value) throw new Error('تکرار رمز یکسان نیست');
           LD.state.session = await LD.crypto.newSession(pw.value);
           LD.state.data = LD.defaultData();
@@ -134,7 +135,12 @@ LD.app = (() => {
           await LD.save(true);
         } else {
           let text = remoteText || cacheText;
-          await LD.openText(text, pw.value);
+          if (importText !== null) {
+            const r = await LD.crypto.decrypt(text, { password: pw.value });
+            if ((await LD.idb.get('cache')) && !(await ui.confirm('باز کردن این فایل، نسخه ذخیره‌شده روی دستگاه را جایگزین می‌کند. ادامه می‌دهید؟', 'جایگزینی'))) throw new Error('باز کردن فایل لغو شد');
+            await LD.openText(text, pw.value, r);
+            localStorage.setItem('ld.backend', 'local');
+          } else await LD.openText(text, pw.value);
           LD.state.backend = backend;
           if (remoteText && cacheText && cacheText !== remoteText) {
             /* تغییرات ذخیره‌نشده آفلاین در این دستگاه را ادغام کن */
@@ -143,8 +149,11 @@ LD.app = (() => {
           if (!remoteText && backend !== 'local') LD.state.dirty = true;
           if (LD.state.dirty) LD.save(true);
         }
+        pw.value = pw2.value = '';
+        document.getElementById('gate').replaceChildren();
         start();
       } catch (e) {
+        pw.value = pw2.value = '';
         msg.textContent = e.message; btn.disabled = false; btn.textContent = mode === 'create' ? 'ساخت' : 'باز کردن';
       }
     };
@@ -156,7 +165,7 @@ LD.app = (() => {
         h('h3', mode === 'create' ? 'ساخت داشبورد جدید' : 'ورود'),
         mode === 'create' ? h('p.small', 'فایلی در این محل پیدا نشد. یک رمز عبور قوی انتخاب کنید؛ این رمز قابل بازیابی نیست.') : null,
         status, pw, mode === 'create' ? pw2 : null, msg, btn,
-        h('button.link-btn', { onclick: () => { localStorage.removeItem('ld.backend'); welcome(); } }, 'تغییر محل ذخیره')));
+        h('button.link-btn', { onclick: () => { if (importText === null) localStorage.removeItem('ld.backend'); welcome(); } }, 'تغییر محل ذخیره')));
       btn.textContent = mode === 'create' ? 'ساخت' : 'باز کردن';
       setTimeout(() => pw.focus(), 50);
     };
@@ -220,6 +229,8 @@ LD.app = (() => {
   }
 
   async function lock() {
+    if (locking) return;
+    locking = true;
     if (LD.state.dirty) await LD.save(true);
     location.hash = '';
     location.reload();
@@ -234,7 +245,7 @@ LD.app = (() => {
   /* دریافت تغییرات دستگاه‌های دیگر */
   async function pull() {
     const st = LD.state;
-    if (!st.data || st.saving || st.backend === 'local' || document.visibilityState !== 'visible') return;
+    if (locking || !st.data || st.saving || st.backend === 'local' || document.visibilityState !== 'visible') return;
     if (document.querySelector('.modal-back')) return;
     try {
       const text = await LD.backend().read();
@@ -248,21 +259,24 @@ LD.app = (() => {
     } catch (e) { console.warn('pull', e); }
   }
 
-  let lastActive = Date.now();
+  let lastActive = Date.now(), locking = false;
   function start() {
+    lastActive = Date.now();
     document.getElementById('gate').hidden = true;
     document.getElementById('app').hidden = false;
     shell();
     LD.router.render();
     LD.setSaveStatus(LD.state.backend === 'local' ? 'offline' : 'saved');
     ['pointerdown', 'keydown', 'scroll'].forEach((ev) => document.addEventListener(ev, () => (lastActive = Date.now()), { passive: true, capture: true }));
-    setInterval(() => {
+    const checkLock = () => {
       const min = Number(LD.state.data.settings.autoLockMin) || 0;
-      if (min && Date.now() - lastActive > min * 60000) lock();
-    }, 30000);
+      if (min && Date.now() - lastActive > min * 60000) { lock(); return true; }
+      return locking;
+    };
+    setInterval(checkLock, 30000);
     setInterval(pull, 120000);
     LD.cloud.start();
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { lastActive = Date.now(); pull(); } });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (!checkLock()) pull(); } });
     const shared = sessionStorage.getItem('ld.shared');
     if (shared) { sessionStorage.removeItem('ld.shared'); setTimeout(() => LD.sms.fromText(shared), 300); }
     const overdue = LD.fin.upcoming(3).filter((x) => x.overdue || x.date === LD.todayISO());
@@ -277,10 +291,11 @@ LD.app = (() => {
       sessionStorage.setItem('ld.shared', [q.get('title'), q.get('text')].filter(Boolean).join('\n'));
       history.replaceState(null, '', location.pathname + location.hash);
     }
-    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
     try { if (await LD.onedrive.handleRedirect()) localStorage.setItem('ld.backend', 'onedrive'); }
     catch (e) { LD.toast('ورود به OneDrive ناموفق: ' + e.message, 'warn'); }
     if (!window.crypto || !crypto.subtle) { gate(h('p.err', 'این مرورگر رمزنگاری امن را پشتیبانی نمی‌کند. صفحه را با Chrome/Edge به‌روز یا از آدرس https باز کنید.')); return; }
+    try { await LD.credentials.migrate(); } catch (e) { LD.toast('حفاظت اعتبارنامه‌ها ناموفق بود؛ اتصال را بررسی کنید', 'warn'); }
     unlock(false);
   }
 

@@ -52,21 +52,21 @@ LD.ui = (() => {
     document.body.appendChild(back);
     modalStack.push(back);
     setTimeout(() => { const f = box.querySelector('input:not([type=hidden]),select,textarea'); if (f && window.innerWidth > 700) f.focus(); }, 30);
-    function close() { back.remove(); modalStack.splice(modalStack.indexOf(back), 1); LD.chart.hideTip(); onClose && onClose(); }
+    function close() { const i = modalStack.indexOf(back); if (i < 0) return; back.remove(); modalStack.splice(i, 1); LD.chart.hideTip(); onClose && onClose(); }
     return { close, box };
   }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modalStack.length) modalStack[modalStack.length - 1].querySelector('.modal-head button').click(); });
 
   const confirm = (msg, okLabel = 'تأیید', danger = true) => new Promise((res) => {
-    let m; const done = (v) => { m.close(); res(v); };
+    let m; const done = (v) => { res(v); m.close(); };
     m = modal({ title: 'تأیید', body: h('p', msg), actions: [h('button.btn', { onclick: () => done(false) }, 'انصراف'), h('button.btn' + (danger ? '.danger' : '.primary'), { onclick: () => done(true) }, okLabel)], onClose: () => res(false) });
   });
 
   const askPassword = (msg) => new Promise((res, rej) => {
     const inp = h('input', { type: 'password', autocomplete: 'current-password' });
-    let m; const ok = () => { m.close(); res(inp.value); };
+    let m; const ok = () => { const value = inp.value; inp.value = ''; res(value); m.close(); };
     inp.addEventListener('keydown', (e) => e.key === 'Enter' && ok());
-    m = modal({ title: 'رمز عبور', body: [h('p', msg), inp], actions: [h('button.btn.primary', { onclick: ok }, 'تأیید')], onClose: () => rej(new Error('لغو شد')) });
+    m = modal({ title: 'رمز عبور', body: [h('p', msg), inp], actions: [h('button.btn.primary', { onclick: ok }, 'تأیید')], onClose: () => { inp.value = ''; rej(new Error('لغو شد')); } });
   });
 
   /* ---- تقویم شمسی بازشو ---- */
