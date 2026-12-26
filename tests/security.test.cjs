@@ -61,7 +61,7 @@ function mockIdb() {
     const store = {get(k){const req={}; prior.then(()=>{req.result=map.get(k);req.onsuccess();tx.oncomplete();next();});return req;},put(v,k){map.set(k,v);}};
     tx.objectStore=()=>store; return tx;
   }};
-  return {map, get:async k=>map.get(k),set:async(k,v)=>map.set(k,v),del:async k=>map.delete(k),open:async()=>db};
+  return {map, get:async k=>map.get(k),set:async(k,v)=>map.set(k,v),del:async k=>map.delete(k),open:async()=>db,keys:async()=>[...map.keys()],compareAndSet:async(k,expected,v)=>{if((map.get(k)?.stamp??null)!==expected)return false;map.set(k,v);return true;}};
 }
 test('credential migration, non-extractable key, encrypted records, tamper and logout', async () => {
   const c=context(), LD=load(c,'js/crypto.js','js/credentials.js');LD.idb=mockIdb();
@@ -98,7 +98,7 @@ test('GitHub candidate rejected without replacing previous credentials; private 
 test('OAuth callback validates state, age and client, erases code and verifier before exchange', async () => {
   let exchanges=0, replaced='';
   const location={origin:'https://example.invalid',pathname:'/dashboard/',search:'?code=fake&state=wrong'};
-  const c=context({location,history:{replaceState:(a,b,u)=>replaced=u},fetch:async()=>{exchanges++;return Response.json({access_token:'fake-access',refresh_token:'fake-refresh',expires_in:3600});}});
+  const c=context({location,history:{replaceState:(a,b,u)=>replaced=u},fetch:async url=>{if(url.includes('/me/drive'))return Response.json({id:'test-drive'});exchanges++;return Response.json({access_token:'fake-access',refresh_token:'fake-refresh',expires_in:3600});}});
   const LD=load(c,'js/crypto.js','js/credentials.js','js/onedrive.js');LD.idb=mockIdb();
   LD.onedrive.setCfg({clientId:'test-client'});
   const set=(patch={})=>c.sessionStorage.setItem('ld.pkce',JSON.stringify({state:'expected',verifier:'fake-verifier',clientId:'test-client',createdAt:Date.now(),...patch}));
@@ -160,8 +160,8 @@ test('invalid import never replaces cache; local storage and Jalali/toman format
   assert.equal(await LD.idb.get('cache'),old);
   await LD.openText(old,pass);
   LD.state.backend='local';LD.state.data.transactions.push({id:'t1',amount:12345,desc:'آزمایش',date:'2026-03-21'});
-  LD.state.dirty=true;await LD.save(true);
-  const saved=await LD.crypto.decrypt(await LD.idb.get('cache'),{password:pass});
+  LD.touch();await LD.save(true);
+  const saved=await LD.crypto.decrypt((await LD.getReplica('local')).text,{password:pass});
   assert.equal(saved.data.transactions[0].amount,12345);
   assert.equal(LD.J.parse('۱۴۰۵/۰۱/۰۱'),'2026-03-21');
   assert.equal(LD.money(12345),'۱۲,۳۴۵');

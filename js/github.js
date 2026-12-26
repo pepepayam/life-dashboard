@@ -5,7 +5,6 @@ LD.github = (() => {
   const cfg = () => { try { return JSON.parse(localStorage.getItem('ld.github') || '{}'); } catch (e) { return {}; } };
   const setCfg = (p) => localStorage.setItem('ld.github', JSON.stringify(Object.assign(cfg(), p)));
   const token = () => LD.credentials.get('gh.token');
-  const shas = Object.create(null); // sha آخرین نسخه هر فایل برای PUT
 
   async function call(method, path, body, candidate = null) {
     const t = candidate || await token();
@@ -16,7 +15,7 @@ LD.github = (() => {
       headers: { Authorization: 'Bearer ' + t, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (r.status === 404) return null;
+    if (r.status === 404 && method === 'GET') return null;
     if (r.status === 401) throw new Error('توکن GitHub نامعتبر یا منقضی است');
     if (!r.ok) { let m = ''; try { m = (await r.json()).message; } catch (e) { /* */ } throw new Error('GitHub: ' + r.status + ' ' + m); }
     return r.status === 204 ? {} : r.json();
@@ -30,29 +29,44 @@ LD.github = (() => {
   const toB64 = (s) => { const b = new TextEncoder().encode(s); let o = ''; for (let i = 0; i < b.length; i += 0x8000) o += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(o); };
   const fromB64 = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g, '')), (c) => c.charCodeAt(0)));
 
-  async function read(name, c = cfg(), t = null) {
-    const path = filePath(name, c);
-    const j = await call('GET', path + '?t=' + Date.now(), null, t);
-    if (!j) { delete shas[path]; return null; }
-    shas[path] = j.sha;
-    if (j.content && j.encoding === 'base64' && j.content.length > 0) return fromB64(j.content);
-    /* فایل‌های بزرگ‌تر از ۱ مگابایت: از blob بخوان */
-    const b = await call('GET', repositoryPath(c) + '/git/blobs/' + encodeURIComponent(j.sha), null, t);
-    return fromB64(b.content);
+  async function readVersion(name, c = cfg(), t = null) {
+    t = t || await token();
+    // A 404 on a file cannot mean 'absent' if repository access is lost.
+    const info=await call('GET',repositoryPath(c),null,t);
+    if (!info || info.private !== true) throw new Error('دسترسی به مخزن خصوصی تایید نشد');
+    const path=filePath(name,c), j=await call('GET',path+'?t='+Date.now(),null,t);
+    if (!j) return {text:null,version:{path,sha:null}};
+    if (typeof j.sha !== 'string' || !j.sha || (j.type && j.type !== 'file')) throw new Error('پاسخ فایل GitHub نامعتبر است');
+    let text;
+    if (j.content && j.encoding === 'base64') text=fromB64(j.content);
+    else {
+      const blob=await call('GET',repositoryPath(c)+'/git/blobs/'+encodeURIComponent(j.sha),null,t);
+      if (!blob || blob.encoding !== 'base64') throw new Error('محتوای GitHub قابل خواندن نیست');
+      text=fromB64(blob.content);
+    }
+    return {text,version:{path,sha:j.sha}};
   }
-  async function write(name, text) {
-    const c = cfg(), t = await token(), path = filePath(name, c);
+  const read=async name=>(await readVersion(name)).text;
+  async function write(name,text,version) {
+    const c=cfg(), t=await token(), path=filePath(name,c);
     if (!t) throw new Error('توکن GitHub وارد نشده');
-    const info = await call('GET', repositoryPath(c), null, t);
+    const info=await call('GET',repositoryPath(c),null,t);
     if (!info || info.private !== true) throw new Error('نوشتن فقط در مخزن خصوصی مجاز است');
-    if (!(path in shas)) await read(name, c, t);
-    const body = { message: 'update ' + name + ' ' + new Date().toISOString(), content: toB64(text) };
-    if (shas[path]) body.sha = shas[path];
+    // Backups may obtain a fresh version; primary sync MUST supply the exact observed version.
+    if (version === undefined) {
+      if (name === LD.DATA_FILE) throw new Error('نسخه خوانده‌شده برای ذخیره لازم است');
+      version=(await readVersion(name,c,t)).version;
+    }
+    if (!version || version.path !== path || !(version.sha === null || typeof version.sha === 'string'))
+      throw new Error('نسخه مقصد تغییر کرده است');
+    const body={message:'update '+name+' '+new Date().toISOString(),content:toB64(text)};
+    if (version.sha) body.sha=version.sha;
     try {
-      const j = await call('PUT', path, body, t);
-      shas[path] = j.content.sha;
-    } catch (e) {
-      if (/409|422/.test(e.message)) { delete shas[path]; await read(name, c, t); throw new Error('فایل روی GitHub هم‌زمان تغییر کرد؛ دوباره ذخیره می‌شود'); }
+      const j=await call('PUT',path,body,t);
+      if (!j?.content?.sha) throw new Error('پاسخ ذخیره GitHub تایید نشد');
+      return j.content.sha;
+    } catch(e) {
+      if (/409|422/.test(e.message)) throw Object.assign(new Error('فایل روی GitHub هم‌زمان تغییر کرده؛ نسخه محلی حفظ شد'),{code:'SYNC_CONFLICT'});
       throw e;
     }
   }
@@ -70,96 +84,117 @@ LD.github = (() => {
     if (!info) throw new Error('مخزن ' + owner + '/' + repo + ' پیدا نشد یا توکن به آن دسترسی ندارد');
     if (info.private !== true) throw new Error('این مخزن عمومی است! برای امنیت فقط از مخزن خصوصی استفاده کنید');
     await LD.credentials.set('gh.token', tok);
-    Object.keys(shas).forEach(k => delete shas[k]);
     setCfg({ owner, repo, connected: true });
     return { owner, repo };
   }
-  async function logout() { await LD.credentials.del('gh.token'); Object.keys(shas).forEach(k => delete shas[k]); setCfg({ connected: false }); }
+  async function logout() { await LD.credentials.del('gh.token'); setCfg({ connected: false }); }
 
-  return { read, write, connect, logout, cfg, setCfg };
+  return { read, readVersion, write, connect, logout, cfg, setCfg };
 })();
 
 LD.backends.github = {
   label: 'GitHub (مخزن خصوصی)',
   supported: () => true,
   read: () => LD.github.read(LD.DATA_FILE),
-  async write(text) {
-    await LD.github.write(LD.DATA_FILE, text);
-    /* روی کامپیوتر: یک نسخه هم در پوشه OneDrive/هارد */
+  readVersion: () => LD.github.readVersion(LD.DATA_FILE),
+  async write(text,version) {
+    await LD.github.write(LD.DATA_FILE,text,version);
+    await this.mirror(text);
+  },
+  async mirror(text) {
+    // Folder mirror is not a second blind writable source.
     if (await LD.idb.get('dirHandle')) {
-      try { if (await LD.backends.folder.ensurePermission(false)) await LD.backends.folder.write(text); } catch (e) { console.warn('mirror', e); }
+      try {
+        const folder=LD.backends.folder;
+        if (await folder.ensurePermission(false)) {
+          const old=await folder.read(), scope=await LD.scopeFor('folder');
+          const k='mirror:v2:'+LD.state.scope+':'+scope;
+          const last=await LD.idb.get(k);
+          if (old === null || old === last || old === text || old === LD.state.baseText) {
+            if (old !== text) await folder.write(text,old);
+            await LD.idb.set(k,text);
+          } else LD.toast('نسخه پوشه متفاوت است؛ برای جلوگیری از حذف تغییرات، کپی جایگزین نشد','warn');
+        }
+      } catch(e) { console.warn('mirror',e); LD.toast('کپی پوشه انجام نشد؛ نسخه اصلی GitHub ذخیره شد','warn'); }
     }
   },
   async backup(text) {
-    await LD.github.write('backups/life-data-' + LD.todayISO() + '.ldb', text);
-    if (await LD.idb.get('dirHandle')) { try { if (await LD.backends.folder.ensurePermission(false)) await LD.backends.folder.backup(text); } catch (e) { /* */ } }
+    await LD.github.write('backups/life-data-'+LD.todayISO()+'.ldb',text);
+    if (await LD.idb.get('dirHandle')) {
+      try { if (await LD.backends.folder.ensurePermission(false)) await LD.backends.folder.backup(text); } catch(e) { console.warn('mirror backup',e); }
+    }
   },
-  name: async () => { const c = LD.github.cfg(); return c.owner ? c.owner + '/' + c.repo : ''; },
+  name: async()=>{const c=LD.github.cfg();return c.owner?c.owner+'/'+c.repo:'';}
 };
 
-/* حالت پوشه روی کامپیوتر: پشتیبان ابری در GitHub هر وقت اینترنت باشد (خودکار و دستی)
-   تغییرات گوشی/دستگاه دیگر که در GitHub نوشته شده، قبل از ارسال ادغام می‌شود */
-LD.cloud = (() => {
-  let busy = false, lastError = '';
-  const ready = async () => LD.github.cfg().connected && !!(await LD.credentials.get('gh.token'));
-  const auto = () => LD.github.cfg().auto !== false;
-  const waitSave = async () => { while (LD.state.saving) await new Promise((r) => setTimeout(r, 200)); };
-
+/* Folder is authoritative locally; cloud and local share the operation queue. */
+LD.cloud=(()=>{
+  let busy=false,lastError='';
+  const ready=async()=>{try{return LD.github.cfg().connected && !!(await LD.credentials.get('gh.token'));}catch(e){return false;}};
+  const auto=()=>LD.github.cfg().auto!==false;
+  const pair=async()=>LD.state.scope+':'+await LD.scopeFor('github');
   async function run(manual) {
-    const st = LD.state;
-    if (busy || !st.data || st.backend !== 'folder') return false;
-    if (!(await ready())) { if (manual) LD.toast('برای پشتیبان ابری، در تنظیمات به GitHub وصل شوید', 'warn'); return false; }
-    if (!navigator.onLine) { if (manual) LD.toast('اینترنت وصل نیست؛ پشتیبان ابری بعداً خودکار انجام می‌شود', 'warn'); return false; }
-    busy = true;
-    try {
-      await waitSave();
-      if (st.dirty) { await LD.save(true); await waitSave(); }
-      const remote = await LD.github.read(LD.DATA_FILE);
-      if (remote) {
-        const rev = LD.crypto.header(remote).rev;
-        if (rev !== st.baseRev && rev !== (await LD.idb.get('cloudRev'))) {
-          let r;
-          try { r = await LD.crypto.decrypt(remote, { session: st.session }); }
-          catch (e) {
-            if (e.code !== 'NEED_PASSWORD') throw e;
-            if (!manual) throw new Error('رمز فایل روی GitHub با رمز فعلی فرق دارد؛ «پشتیبان‌گیری ابری اکنون» را بزنید');
-            r = await LD.crypto.decrypt(remote, { password: await LD.ui.askPassword('رمز فایل روی GitHub با رمز فعلی فرق دارد. رمز آن را وارد کنید:') });
-          }
-          st.data = LD.merge(st.data, LD.upgrade(r.data)); st.dirty = true;
-          await LD.save(true); await waitSave();
-          LD.toast('تغییرات GitHub (گوشی یا دستگاه دیگر) ادغام شد');
-          LD.router.refresh();
-        }
-      }
-      if (st.dirty) throw new Error('فایل پوشه ذخیره نشد');
-      const text = await LD.idb.get('cache');
-      const rev = LD.crypto.header(text).rev;
-      if (!remote || LD.crypto.header(remote).rev !== rev) await LD.github.write(LD.DATA_FILE, text);
-      if ((await LD.idb.get('lastBackup:cloud')) !== LD.todayISO()) {
-        await LD.github.write('backups/life-data-' + LD.todayISO() + '.ldb', text);
-        await LD.idb.set('lastBackup:cloud', LD.todayISO());
-      }
-      await LD.idb.set('cloudRev', rev);
-      await LD.idb.set('cloudAt', LD.now());
-      lastError = '';
-      if (manual) LD.toast('پشتیبان ابری انجام شد');
-      return true;
-    } catch (e) {
-      lastError = e.message || String(e);
-      console.warn('cloud', e);
-      if (manual) LD.toast('پشتیبان ابری ناموفق: ' + lastError, 'warn');
+    if(busy || !LD.state.data || LD.state.backend!=='folder')return false;
+    if(!(await ready()) || !navigator.onLine) {
+      if(manual)LD.toast('اتصال GitHub یا اینترنت برقرار نیست؛ نسخه محلی محفوظ است','warn');
       return false;
-    } finally { busy = false; }
+    }
+    busy=true;
+    try {
+      return await LD.exclusive(async()=>{
+        const st=LD.state;
+        if(!(await LD.syncCore(manual)))throw new Error('فایل پوشه هنوز ذخیره نشده است');
+        const key='cloud:v2:'+await pair();
+        const prior=await LD.idb.get(key);
+        const observed=await LD.github.readVersion(LD.DATA_FILE);
+        if(observed.text===null && prior?.text)throw LD.conflict('فایل GitHub ناپدید شده؛ خودکار جایگزین نمی‌شود');
+        if(observed.text!==null) {
+          const remote=(await LD.decodeRemote(observed.text,manual)).data;
+          let base=prior?.text?(await LD.decodeRemote(prior.text,manual)).data:null;
+          if(prior?.attemptText && LD.crypto.header(prior.attemptText).rev===remote.meta.rev) {
+            const attempted=(await LD.decodeRemote(prior.attemptText,manual)).data;
+            if(LD.equal(attempted,remote))base=attempted;
+          }
+          if(!LD.sameContent(remote,st.data)) {
+            const cp=await LD.checkpoint();
+            const merged=await LD.mergeRemote(LD.upgrade(remote),base && LD.upgrade(base),cp.text,observed.text,st.scope,manual);
+            if(!LD.sameContent(merged,st.data)) {
+              st.data=merged; LD.touch();
+              if(!(await LD.syncCore(manual)))throw new Error('ادغام در پوشه ذخیره نشد');
+              LD.router?.refresh();
+            }
+          }
+        }
+        // Only upload the exact committed folder version, not mutable memory.
+        const text=st.baseText;
+        if(!text || st.dirty)throw new Error('تغییر جدید در صف ذخیره است');
+        if(await LD.backends.folder.read()!==text || key!=='cloud:v2:'+await pair())throw LD.conflict('نسخه پوشه یا مقصد تغییر کرده است؛ دوباره تلاش کنید');
+        if(observed.text!==text) {
+          await LD.idb.set(key,{text:prior?.text || null,at:prior?.at || null,attemptText:text});
+          await LD.github.write(LD.DATA_FILE,text,observed.version);
+        }
+        await LD.idb.set(key,{text,at:LD.now()});
+        try {
+          const backupKey='lastBackup:'+key;
+          if(await LD.idb.get(backupKey)!==LD.todayISO()) {
+            await LD.github.write('backups/life-data-'+LD.todayISO()+'.ldb',text);
+            await LD.idb.set(backupKey,LD.todayISO());
+          }
+        } catch(e) { LD.toast('پشتیبان ابری روزانه ناموفق بود','warn'); }
+        lastError='';
+        if(manual)LD.toast('همگام‌سازی ابری انجام شد');
+        return true;
+      });
+    }catch(e){lastError=e.message||String(e);if(manual)LD.toast('همگام‌سازی ابری ناموفق: '+lastError,'warn');return false;}
+    finally{busy=false;}
   }
-
-  const schedule = LD.debounce(() => { if (auto()) run(false); }, 20000);
-  function start() {
-    if (LD.state.backend !== 'folder') return;
-    window.addEventListener('online', schedule);
-    setInterval(() => { if (auto() && document.visibilityState === 'visible') run(false); }, 600000);
-    setTimeout(() => { if (auto()) run(false); }, 3000);
+  const schedule=LD.debounce(()=>{if(auto())run(false);},20000);
+  function start(){
+    if(LD.state.backend!=='folder')return;
+    window.addEventListener('online',schedule);
+    setInterval(()=>{if(auto()&&document.visibilityState==='visible')run(false);},600000);
+    setTimeout(()=>{if(auto())run(false);},3000);
   }
-  const status = async () => ({ at: await LD.idb.get('cloudAt'), error: lastError });
-
-  return { run, schedule, start, status, ready, auto };
+  const status=async()=>({at:await ready()?(await LD.idb.get('cloud:v2:'+await pair()))?.at:null,error:lastError});
+  return {run,schedule,start,status,ready,auto};
 })();

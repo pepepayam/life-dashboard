@@ -69,6 +69,18 @@ LD.ui = (() => {
     m = modal({ title: 'رمز عبور', body: [h('p', msg), inp], actions: [h('button.btn.primary', { onclick: ok }, 'تأیید')], onClose: () => { inp.value = ''; rej(new Error('لغو شد')); } });
   });
 
+  const chooseSyncConflict = (conflicts=[]) => new Promise(res => {
+    let m; const done=value=>{res(value);m.close();};
+    m=modal({title:'تعارض همگام‌سازی',body:h('div',
+      h('p','یک یا چند رکورد در دو دستگاه تغییر متفاوت داشته‌اند. هر دو نسخه رمزدار در تنظیمات ← نسخه‌های محلی و بازیابی محفوظ‌اند.'),
+      conflicts.length?h('ul',conflicts.map(x=>h('li',h('code',{dir:'ltr'},x)))):null,
+      h('p','فقط برای رکوردهای متعارض، کدام نسخه انتخاب شود؟ تغییرات مستقل همچنان ادغام می‌شوند.')),
+      actions:[h('button.btn',{onclick:()=>done(null)},'بعداً'),
+        h('button.btn.danger',{onclick:()=>done('remote')},'نسخه مقصد'),
+        h('button.btn.primary',{onclick:()=>done('local')},'نسخه این دستگاه')],
+      onClose:()=>res(null)});
+  });
+
   /* ---- تقویم شمسی بازشو ---- */
   function datePicker(input, onPick) {
     const cur = LD.J.parse(input.value) || LD.todayISO();
@@ -258,5 +270,5 @@ LD.ui = (() => {
   const unitSel = (value, onchange, withAll = true) => h('div.seg', [withAll ? ['all', 'همه'] : null, ...LD.db.list('units').map((u) => [u.id, u.name])].filter(Boolean)
     .map(([id, n]) => h('button' + (value === id ? '.on' : ''), { type: 'button', onclick: () => onchange(id) }, id !== 'all' ? h('i.dot', { style: { background: unitColor(id) } }) : null, n)));
 
-  return { icon, modal, confirm, askPassword, form, table, kpi, card, badge, unitColor, unitSel, datePicker };
+  return { icon, modal, confirm, askPassword, chooseSyncConflict, form, table, kpi, card, badge, unitColor, unitSel, datePicker };
 })();

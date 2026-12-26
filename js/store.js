@@ -50,7 +50,7 @@ LD.defaultData = () => {
 };
 
 /* ---------- حالت برنامه ---------- */
-LD.state = { data: null, session: null, backend: null, baseRev: null, dirty: false, saving: false, listeners: [] };
+LD.state = { data: null, session: null, backend: null, baseRev: null, baseText: null, baseData: null, attemptText: null, scope: null, stamp: null, generation: 0, durable: -1, cacheError: false, dirty: false, saving: false, listeners: [] };
 
 LD.db = {
   list(col) { return (LD.state.data[col] || []); },
@@ -78,15 +78,18 @@ LD.db = {
 
 LD.onChange = (fn) => LD.state.listeners.push(fn);
 LD.changed = () => {
-  LD.state.dirty = true;
+  LD.touch();
   LD.setSaveStatus('pending');
+  // checkpoint starts immediately, independent of the network debounce.
+  LD.requestCheckpoint();
   LD.scheduleSave();
 };
 LD.scheduleSave = LD.debounce(() => LD.save(), 1500);
+LD.touch = () => { LD.state.dirty = true; LD.state.generation++; };
 LD.setSaveStatus = (s, msg) => {
   const el = document.getElementById('save-status');
   if (!el) return;
-  const map = { pending: 'در حال تغییر…', saving: 'در حال ذخیره…', saved: 'ذخیره شد', error: 'خطا در ذخیره', offline: 'فقط روی این دستگاه' };
+  const map = { pending: 'در حال تغییر…', saving: 'در حال ذخیره…', saved: 'ذخیره شد', error: 'خطا در ذخیره', offline: 'فقط روی این دستگاه', waiting: 'ذخیره محلی؛ در انتظار همگام‌سازی' };
   el.textContent = msg || map[s];
   el.dataset.s = s;
 };
@@ -115,7 +118,10 @@ LD.backends = {
     supported: () => 'showDirectoryPicker' in window,
     async pick() {
       const dir = await window.showDirectoryPicker({ id: 'lifedashboard', mode: 'readwrite', startIn: 'documents' });
-      await LD.idb.set('dirHandle', dir);
+      const previous = await LD.idb.get('dirHandle');
+      const same = previous && await dir.isSameEntry(previous);
+      const existing=await LD.idb.get('dirScope');
+      await LD.idb.setMany({dirHandle:dir,dirScope:same && existing ? existing : LD.uid()});
       return dir;
     },
     async ensurePermission(interactive) {
@@ -131,11 +137,22 @@ LD.backends = {
       try { const fh = await dir.getFileHandle(LD.DATA_FILE); return await (await fh.getFile()).text(); }
       catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
     },
-    async write(text) {
+    async readVersion() { const text = await this.read(); return { text, version: text }; },
+    async write(text, expected) {
       const dir = await this.ensurePermission(false);
       if (!dir) throw new Error('دسترسی به پوشه داده نشده');
+      if (expected !== undefined && await this.read() !== expected) throw LD.conflict('فایل پوشه هم‌زمان تغییر کرده است');
       const fh = await dir.getFileHandle(LD.DATA_FILE, { create: true });
-      const w = await fh.createWritable(); await w.write(text); await w.close();
+      const w = await fh.createWritable({mode:'exclusive'});
+      try {
+        await w.write(text);
+        if (expected !== undefined) {
+          // create:true may have created an empty file after a previously missing file.
+          const current = await this.read();
+          if (current !== expected && !(expected === null && current === '')) throw LD.conflict('فایل پوشه هم‌زمان تغییر کرده است');
+        }
+        await w.close();
+      } catch (e) { try { await w.abort(); } catch (_) {} throw e; }
     },
     async backup(text) {
       const dir = await this.ensurePermission(false);
@@ -155,7 +172,8 @@ LD.backends = {
     label: 'OneDrive (آنلاین)',
     supported: () => location.protocol === 'https:' || location.hostname === 'localhost',
     read: () => LD.onedrive.read(LD.DATA_FILE),
-    write: (text) => LD.onedrive.write(LD.DATA_FILE, text),
+    readVersion: () => LD.onedrive.readVersion(LD.DATA_FILE),
+    write: (text, version) => LD.onedrive.write(LD.DATA_FILE, text, version),
     backup: (text) => LD.onedrive.write('backups/life-data-' + LD.todayISO() + '.ldb', text),
     name: async () => 'OneDrive/LifeDashboard',
   },
@@ -163,7 +181,7 @@ LD.backends = {
   local: {
     label: 'فقط همین دستگاه',
     supported: () => true,
-    read: () => LD.idb.get('cache').then((x) => x || null),
+    read: () => LD.getReplica('local').then(x => x?.text || null),
     write: () => Promise.resolve(),
     backup: () => Promise.resolve(),
     name: async () => 'حافظه مرورگر',
@@ -172,16 +190,20 @@ LD.backends = {
 
 LD.backend = () => LD.backends[LD.state.backend];
 
-/* بارگذاری: متن فایل را رمزگشایی می‌کند */
-LD.openText = async (text, password, validated = null) => {
-  const { data, session } = validated || await LD.crypto.decrypt(text, { session: LD.state.session, password });
-  const upgraded = LD.upgrade(data);
-  await LD.idb.set('cache', text);
-  LD.state.data = upgraded;
-  LD.state.session = session;
-  LD.state.baseRev = data.meta.rev;
+/* ---------- نسخه محلی رمزدار و هماهنگی ---------- */
+LD.clone = value => JSON.parse(JSON.stringify(value));
+LD.conflict = msg => Object.assign(new Error(msg), { code: 'SYNC_CONFLICT' });
+LD.canonical = value => {
+  if (Array.isArray(value)) return '[' + value.map(LD.canonical).join(',') + ']';
+  if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + LD.canonical(value[k])).join(',') + '}';
+  return JSON.stringify(value);
 };
-
+LD.equal = (a,b) => LD.canonical(a) === LD.canonical(b);
+LD.sameContent=(a,b)=>{
+  if(!a || !b)return false;
+  const {meta:m1,...left}=a, {meta:m2,...right}=b;
+  return LD.equal(left,right);
+};
 LD.upgrade = (data) => {
   const def = LD.defaultData();
   for (const col of LD.COLLECTIONS) if (!Array.isArray(data[col])) data[col] = def[col];
@@ -190,61 +212,310 @@ LD.upgrade = (data) => {
   return data;
 };
 
-/* ذخیره با تشخیص تعارض */
-LD.save = async (force = false) => {
-  const st = LD.state;
-  if (!st.data || !st.session) return;
-  if (st.saving) { LD.scheduleSave(); return; }
-  if (!st.dirty && !force) return;
-  st.saving = true; LD.setSaveStatus('saving');
-  try {
-    const be = LD.backend();
-    let remoteText = null;
-    try { remoteText = await be.read(); } catch (e) { if (st.backend !== 'local') throw e; }
-    if (remoteText && st.backend !== 'local') {
-      const h = LD.crypto.header(remoteText);
-      if (h.rev !== st.baseRev) {
-        let remote;
-        try { remote = (await LD.crypto.decrypt(remoteText, { session: st.session })).data; }
-        catch (e) {
-          if (e.code !== 'NEED_PASSWORD') throw e;
-          const pw = await LD.ui.askPassword('رمز فایل روی فضای ابری تغییر کرده است. رمز جدید را وارد کنید:');
-          const r = await LD.crypto.decrypt(remoteText, { password: pw });
-          remote = r.data; st.session = r.session;
-        }
-        st.data = LD.merge(st.data, LD.upgrade(remote));
-        LD.toast('تغییرات دستگاه دیگر ادغام شد');
-        LD.router && LD.router.refresh();
+// Merge three versions. An edit/delete or two differing edits to the same record
+// are not resolved by timestamps when we have a common ancestor.
+LD.mergeThree = (base, local, remote, resolution=null) => {
+  if (!base) return LD.merge(local, remote);
+  const out = LD.clone(local), conflicts=[];
+  const choose = (b, l, r, label) => {
+    if (LD.equal(l,r)) return l;
+    if (LD.equal(l,b)) return r;
+    if (LD.equal(r,b)) return l;
+    if(resolution==='local')return l;
+    if(resolution==='remote')return r;
+    conflicts.push(label); return l;
+  };
+  for (const col of LD.COLLECTIONS) {
+    const rows = [base,local,remote].map(d => new Map((d[col] || []).map(x => [x.id,x])));
+    const ids = new Set(rows.flatMap(m => [...m.keys()]));
+    out[col] = [...ids].map(id => choose(...rows.map(m => m.get(id)),col+' / '+id)).filter(Boolean);
+  }
+  // Tombstones are merged monotonically; records selected by three-way merge
+  // are retained only when they are not deleted according to existing format.
+  out.tombstones = Object.assign({}, base.tombstones, local.tombstones);
+  for (const [id,t] of Object.entries(remote.tombstones || {})) if (!out.tombstones[id] || out.tombstones[id] < t) out.tombstones[id] = t;
+  for (const col of LD.COLLECTIONS) for (const x of out[col]) if (out.tombstones[x.id] && out.tombstones[x.id] >= x.updatedAt) delete out.tombstones[x.id];
+  const fields = new Set([base,local,remote].flatMap(d => Object.keys(d.settings || {})));
+  out.settings = {};
+  for (const k of fields) {
+    if (k === 'updatedAt') continue;
+    const v = choose(base.settings?.[k],local.settings?.[k],remote.settings?.[k],'settings / '+k);
+    if (v !== undefined) out.settings[k] = v;
+  }
+  out.settings.updatedAt = [local.settings?.updatedAt,remote.settings?.updatedAt].filter(Boolean).sort().pop() || LD.now();
+  if(conflicts.length)throw Object.assign(LD.conflict('دو دستگاه یک رکورد یا تنظیم را هم‌زمان تغییر داده‌اند؛ هر دو نسخه حفظ شدند'),{conflicts});
+  return out;
+};
+
+LD.scopeFor = async backend => {
+  if (backend === 'local') return 'local';
+  if (backend === 'github') {
+    const {owner,repo} = LD.github.cfg();
+    if (!owner || !repo) throw new Error('مخزن GitHub مشخص نیست');
+    return 'github:' + owner.toLowerCase() + '/' + repo.toLowerCase();
+  }
+  if (backend === 'folder') {
+    const id=await LD.idb.getOrCreate('dirScope',LD.uid());
+    return 'folder:' + id;
+  }
+  if (backend === 'onedrive') {
+    let id = LD.onedrive.cfg().scopeId;
+    if (!id) { id = 'legacy-' + LD.uid(); LD.onedrive.setCfg({scopeId:id}); }
+    return 'onedrive:' + id;
+  }
+  throw new Error('محل ذخیره نامعتبر');
+};
+LD.replicaKey = scope => 'replica:v2:' + scope;
+// Old single cache is never erased or silently attached to another destination.
+LD.bindLegacy = async scope => {
+  if (await LD.idb.get('cache') && !(await LD.idb.get('legacyOwner'))) {
+    await LD.idb.compareAndSet('legacyOwner',null,{stamp:LD.uid(),scope});
+  }
+};
+LD.getReplica = async scope => {
+  const current = await LD.idb.get(LD.replicaKey(scope));
+  if (current) return current;
+  if ((await LD.idb.get('legacyOwner'))?.scope === scope) {
+    const text = await LD.idb.get('cache');
+    if (text) return {text, stamp:null, pending:scope !== 'local', baseText:null, legacy:true};
+  }
+  return null;
+};
+LD.recovery = async (scope,text,reason) => {
+  if (!text) return;
+  const key = 'recovery:v2:' + scope + ':' + LD.uid() + ':' + reason;
+  await LD.idb.set(key,{text, reason, at:LD.now()});
+};
+LD.listRecovery = async () => {
+  const keys = (await LD.idb.keys()).filter(k => typeof k === 'string' && (k.startsWith('recovery:v2:') || k.startsWith('replica:v2:') || k === 'cache'));
+  return Promise.all(keys.map(async key => {
+    const v = await LD.idb.get(key);
+    return {key,text:typeof v === 'string' ? v : v?.text, reason:v?.reason || (key === 'cache' ? 'نسخه قدیمی' : 'نسخه محلی')};
+  })).then(items => items.filter(i => i.text));
+};
+
+let journalQueue = Promise.resolve(), operationQueue = Promise.resolve(), checkpointRequested=false;
+LD.requestCheckpoint=()=>{
+  if(checkpointRequested)return;
+  checkpointRequested=true;
+  LD.checkpoint().catch(()=>{});
+  Promise.resolve().then(()=>{checkpointRequested=false;});
+};
+LD.exclusive = fn => {
+  const job = operationQueue.then(fn);
+  operationQueue = job.catch(() => {});
+  return job;
+};
+LD.checkpoint = () => {
+  const job = journalQueue.then(async () => {
+    const st = LD.state;
+    if (!st.data || !st.session || !st.scope) throw new Error('محل ذخیره محلی آماده نیست');
+    const generation = st.generation;
+    const snapshot = LD.clone(st.data);
+    // Every edit receives a unique revision; checkpoint metadata never claims a later edit was sent.
+    if (st.durable !== generation || st.dirty && !snapshot.meta.rev) {
+      snapshot.meta.rev = LD.uid(); snapshot.meta.savedAt = LD.now();
+      st.data.meta = LD.clone(snapshot.meta);
+    }
+    try {
+    const text = await LD.crypto.encrypt(st.session,snapshot);
+    const record = {stamp:LD.uid(),text,baseText:st.baseText,attemptText:st.attemptText,pending:st.backend !== 'local' && st.dirty};
+      if (!(await LD.idb.compareAndSet(LD.replicaKey(st.scope),st.stamp,record))) {
+        await LD.recovery(st.scope,text,'other-tab');
+        throw LD.conflict('تب دیگری نسخه محلی را تغییر داده؛ نسخه شما جداگانه در بازیابی نگه داشته شد');
+      }
+      st.stamp = record.stamp; st.durable = generation; st.cacheError = false;
+      if (st.backend === 'local' && st.generation === generation) st.dirty = false;
+      return {text,snapshot,generation};
+    } catch (e) {
+      st.cacheError = true;
+      LD.setSaveStatus('error','ذخیره محلی تایید نشد؛ صفحه را نبندید و خروجی رمزدار بگیرید');
+      throw e;
+    }
+  });
+  journalQueue = job.catch(() => {});
+  return job;
+};
+
+LD.openReplica = async ({backend,scope,record,remoteText,password,importText=null,create=false}) => {
+  // Authenticate ALL required input before replacing any local checkpoint.
+  const source = importText ?? record?.text ?? remoteText;
+  const opened = source !== null && source !== undefined ? await LD.crypto.decrypt(source,{password}) :
+    {data:LD.defaultData(),session:await LD.crypto.newSession(password)};
+  let base = null;
+  if (record?.baseText && importText === null) {
+    try { base = (await LD.crypto.decrypt(record.baseText,{session:opened.session,password})).data; } catch (e) {
+      // Old key after rotation: leave old encrypted ancestor in recovery, do not silently overwrite.
+      throw new Error('نسخه پایه محلی با این رمز قابل خواندن نیست؛ ابتدا نسخه بازیابی را دانلود کنید');
+    }
+  }
+  if (importText && record?.text) await LD.recovery(scope,record.text,'before-import');
+  const st = LD.state, previous=Object.assign({},LD.state);
+  Object.assign(st,{backend,scope,stamp:record?.stamp ?? null,data:LD.upgrade(opened.data),session:opened.session,
+    baseText:importText ? null : record ? record.baseText || null : remoteText || null,
+    baseData:importText ? null : record ? base && LD.upgrade(base) : remoteText ? LD.clone(opened.data) : null,
+    baseRev:importText ? null : record ? base?.meta.rev || null : remoteText ? opened.data.meta.rev : null,
+    attemptText:importText ? null : record?.attemptText || null, generation:0,durable:-1,cacheError:false,
+    dirty:backend !== 'local' && (!!record?.pending || !remoteText && !record || create || !!importText)});
+  // A clean cached replica remains clean offline; pending flags survive reload.
+  try { await LD.checkpoint(); } catch(e) { Object.assign(st,previous); throw e; }
+};
+LD.openText = async (text,password) => LD.openReplica({backend:'local',scope:'local',record:await LD.getReplica('local'),remoteText:null,password,importText:text});
+
+LD.readRemote = async (backend=LD.backend()) => {
+  if (backend.readVersion) return backend.readVersion();
+  const text = await backend.read(); return {text,version:text};
+};
+LD.decodeRemote = async (text,manual=false) => {
+  try { return await LD.crypto.decrypt(text,{session:LD.state.session}); }
+  catch (e) {
+    if (e.code !== 'NEED_PASSWORD' || !manual) throw e;
+    return LD.crypto.decrypt(text,{password:await LD.ui.askPassword('رمز فایل دستگاه دیگر را وارد کنید:')});
+  }
+};
+LD.mergeRemote = async (remote,base,localText,remoteText,scope=LD.state.scope,manual=false) => {
+  const st=LD.state;
+  if (!base && LD.equal(st.data,remote)) return LD.clone(remote);
+  if (!base) {
+    // Legacy replicas have no ancestor: preserve BOTH before deterministic legacy merge.
+    await LD.recovery(scope,localText,'legacy-local');
+    await LD.recovery(scope,remoteText,'legacy-remote');
+    LD.toast('نسخه‌های پیش از ادغام در بخش بازیابی حفظ شدند','warn');
+  }
+  try { return LD.mergeThree(base,st.data,remote); }
+  catch(e) {
+    await LD.recovery(scope,localText,'conflict-local');
+    await LD.recovery(scope,remoteText,'conflict-remote');
+    if(manual && e.code==='SYNC_CONFLICT' && LD.ui?.chooseSyncConflict) {
+      const choice=await LD.ui.chooseSyncConflict(e.conflicts||[]);
+      if(choice==='local' || choice==='remote') {
+        // Archive the latest local version again after the user decides.
+        const latest=await LD.checkpoint();
+        await LD.recovery(scope,latest.text,'conflict-local');
+        return LD.mergeThree(base,st.data,remote,choice);
       }
     }
-    st.dirty = false;
-    st.data.meta.rev = LD.uid();
-    st.data.meta.savedAt = LD.now();
-    const text = await LD.crypto.encrypt(st.session, st.data);
-    await be.write(text);
-    await LD.idb.set('cache', text);
-    st.baseRev = st.data.meta.rev;
-    const last = await LD.idb.get('lastBackup:' + st.backend);
-    if (last !== LD.todayISO() && st.backend !== 'local') {
-      try { await be.backup(text); await LD.idb.set('lastBackup:' + st.backend, LD.todayISO()); } catch (e) { console.warn('backup', e); }
+    throw e;
+  }
+};
+LD.syncCore = async (manual=false) => {
+  const st=LD.state;
+  if (!st.data || !st.session || !st.scope) return false;
+  st.saving=true; LD.setSaveStatus('saving');
+  try {
+    let cp=await LD.checkpoint();
+    if (st.backend === 'local') { LD.setSaveStatus('offline'); return true; }
+    const be=LD.backend();
+    const observed=await LD.readRemote(be);
+    if(observed.text!==null && typeof observed.text!=='string')throw new Error('پاسخ مقصد نامعتبر است');
+    if (await LD.scopeFor(st.backend) !== st.scope) throw LD.conflict('محل ذخیره تغییر کرده؛ دوباره وارد شوید');
+    if (observed.text === null && st.baseText) throw LD.conflict('فایل مقصد ناپدید شده است؛ نسخه محلی محفوظ است، خودکار جایگزین نمی‌شود');
+    if (observed.text !== null) {
+      const r=await LD.decodeRemote(observed.text,manual);
+      const remote=LD.upgrade(r.data);
+      // An upload whose response was lost may actually have reached the server.
+      if (st.attemptText && LD.crypto.header(st.attemptText).rev === remote.meta.rev) {
+        const attempted=(await LD.crypto.decrypt(st.attemptText,{session:r.session})).data;
+        if (LD.equal(attempted,remote)) { st.baseText=observed.text; st.baseData=LD.clone(remote); st.baseRev=remote.meta.rev; st.attemptText=null; }
+      }
+      if (remote.meta.rev !== st.baseRev || !LD.equal(remote,st.baseData)) {
+        if (!st.dirty && st.baseData) {
+          st.data=LD.clone(remote); st.session=r.session; st.generation++;
+        } else {
+          // Make a fresh local recovery snapshot; edits during network read are included.
+          cp=await LD.checkpoint();
+          st.data=await LD.mergeRemote(remote,st.baseData,cp.text,observed.text,st.scope,manual);
+          st.session=r.session; LD.touch();
+        }
+        st.baseText=observed.text; st.baseData=LD.clone(remote); st.baseRev=remote.meta.rev;
+        LD.router?.refresh();
+      } else { st.session=r.session; st.baseText=observed.text; st.baseData=LD.clone(remote); }
     }
-    LD.setSaveStatus(st.backend === 'local' ? 'offline' : 'saved');
-    if (st.backend === 'folder') LD.cloud.schedule();
-  } catch (e) {
-    console.error(e);
-    st.dirty = true;
-    /* در صورت قطعی، داده در کش محلی حفظ می‌شود */
-    try { await LD.idb.set('cache', await LD.crypto.encrypt(st.session, st.data)); } catch (_) { /* */ }
-    LD.setSaveStatus('error', 'ذخیره نشد: ' + (e.message || e) + ' (در این دستگاه نگه داشته شد)');
-    if (/هم‌زمان/.test(e.message || '')) setTimeout(() => LD.save(), 1500);
-  } finally { st.saving = false; }
+    if (!st.dirty && observed.text !== null) {
+      st.attemptText=null; await LD.checkpoint();
+      if(be.mirror)await be.mirror(observed.text);
+      LD.setSaveStatus(st.dirty ? 'waiting' : 'saved',st.dirty ? 'تغییر جدید در انتظار همگام‌سازی' : 'به‌روز شد');
+      if(st.dirty)LD.scheduleSave();
+      return !st.dirty;
+    }
+    if (!st.dirty) LD.touch();
+    cp=await LD.checkpoint();
+    st.attemptText=cp.text;
+    // Persist the exact attempted version before PUT, even if newer edits arrived.
+    await LD.checkpoint();
+    if (await LD.scopeFor(st.backend) !== st.scope) throw LD.conflict('محل ذخیره تغییر کرده است');
+    await be.write(cp.text,observed.version);
+    st.baseRev=cp.snapshot.meta.rev; st.baseData=LD.clone(cp.snapshot); st.baseText=cp.text; st.attemptText=null;
+    if (st.generation === cp.generation) st.dirty=false;
+    await LD.checkpoint();
+    LD.setSaveStatus(st.dirty ? 'waiting' : 'saved');
+    // Backup failure must not mark unconfirmed edits as uploaded.
+    try {
+      const k='lastBackup:v2:' + st.scope;
+      if (await LD.idb.get(k) !== LD.todayISO()) { await be.backup(cp.text); await LD.idb.set(k,LD.todayISO()); }
+    } catch(e) { console.warn('backup',e); LD.toast('ذخیره اصلی انجام شد؛ پشتیبان روزانه ناموفق بود','warn'); }
+    if (st.backend === 'folder') LD.cloud?.schedule();
+    if (st.dirty) LD.scheduleSave();
+    return !st.dirty;
+  } catch(e) {
+    console.warn('sync',e);
+    LD.setSaveStatus(st.cacheError ? 'error' : 'waiting', (st.cacheError ? 'ذخیره محلی تایید نشد: ' : 'همگام‌سازی انجام نشد؛ نسخه محلی حفظ شده: ') + (e.message||e));
+    if (manual) LD.toast(e.message||String(e),'warn');
+    return false;
+  } finally { st.saving=false; }
 };
-
-/* بارگذاری مجدد از منبع (برای دیدن تغییرات دستگاه‌های دیگر) */
+let activeSave=null;
+LD.save = (force=false,manual=false) => {
+  if (activeSave) return activeSave;
+  if (!LD.state.dirty && !force) return Promise.resolve(true);
+  const job=LD.exclusive(()=>LD.syncCore(manual));
+  activeSave=job.finally(()=>{activeSave=null;});
+  return activeSave;
+};
+LD.rotatePassword = password => LD.exclusive(async()=>{
+  const st=LD.state;
+  if(password.length<12)throw new Error('رمز جدید باید حداقل ۱۲ کاراکتر باشد');
+  if(!(await LD.syncCore(true)))throw new Error('ابتدا همگام‌سازی را کامل کنید');
+  const before=await LD.checkpoint(), oldSession=st.session;
+  const newSession=await LD.crypto.newSession(password);
+  if(st.generation!==before.generation)throw new Error('تغییر جدید ثبت شده؛ دوباره تلاش کنید');
+  await LD.recovery(st.scope,before.text,'before-password-change');
+  if(st.backend==='local') {
+    st.session=newSession; LD.touch();
+    try { await LD.checkpoint(); return true; }
+    catch(e) { st.session=oldSession; LD.touch(); throw e; }
+  }
+  const be=LD.backend(), observed=await LD.readRemote(be);
+  if(!observed.text)throw new Error('فایل مقصد موجود نیست؛ تغییر رمز متوقف شد');
+  const r=await LD.crypto.decrypt(observed.text,{session:oldSession});
+  if(!LD.equal(LD.upgrade(r.data),st.baseData) || st.generation!==before.generation)
+    throw LD.conflict('نسخه مقصد یا داده محلی تغییر کرده؛ ابتدا همگام‌سازی کنید');
+  const data=LD.clone(st.data);
+  data.meta.rev=LD.uid();data.meta.savedAt=LD.now();
+  const text=await LD.crypto.encrypt(newSession,data);
+  st.attemptText=text;
+  await LD.checkpoint();
+  if(st.generation!==before.generation || await LD.scopeFor(st.backend)!==st.scope)throw LD.conflict('در زمان تغییر رمز داده یا مقصد تغییر کرد');
+  // Use the exact observed version; never force overwrite.
+  await be.write(text,observed.version);
+  st.session=newSession;st.baseText=text;st.baseData=LD.clone(data);st.baseRev=data.meta.rev;st.attemptText=null;
+  if(st.generation===before.generation){st.data.meta=LD.clone(data.meta);st.dirty=false;}
+  else st.dirty=true;
+  st.generation++;
+  await LD.checkpoint();
+  if(st.dirty)LD.scheduleSave();
+  return true;
+});
 LD.syncNow = async () => {
-  LD.state.dirty = true; await LD.save(true);
-  if (LD.state.backend === 'folder' && (await LD.cloud.ready())) await LD.cloud.run(true);
+  const ok=await LD.save(true,true);
+  if (ok && LD.state.backend === 'folder' && await LD.cloud.ready()) return LD.cloud.run(true);
+  return ok;
 };
-
-window.addEventListener('beforeunload', (e) => { if (LD.state.dirty) { LD.save(); e.preventDefault(); e.returnValue = ''; } });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && LD.state.dirty) LD.save(); });
+window.addEventListener('beforeunload',e=>{
+  const st=LD.state;
+  if (st.data && (st.cacheError || st.durable !== st.generation)) { e.preventDefault(); e.returnValue=''; }
+});
+document.addEventListener('visibilitychange',()=>{
+  if (document.visibilityState === 'hidden' && LD.state.data && LD.state.dirty) LD.checkpoint().catch(()=>{});
+});
+window.addEventListener('online',()=>{if(LD.state.data) LD.save(true);});

@@ -85,16 +85,28 @@
     }
     const mode = await new Promise((res) => {
       const m = ui.modal({ title: 'بازیابی پشتیبان', body: h('p', 'فایل ذخیره‌شده در ' + J.fmt(r.data.meta.savedAt.slice(0, 10)) + ' است. داده‌ها ادغام شوند یا جایگزین؟'), actions: [
-        h('button.btn', { onclick: () => { m.close(); res(null); } }, 'انصراف'),
-        h('button.btn.danger', { onclick: () => { m.close(); res('replace'); } }, 'جایگزینی کامل'),
-        h('button.btn.primary', { onclick: () => { m.close(); res('merge'); } }, 'ادغام'),
-      ] });
+        h('button.btn', { onclick: () => { res(null); m.close(); } }, 'انصراف'),
+        h('button.btn.danger', { onclick: () => { res('replace'); m.close(); } }, 'جایگزینی کامل'),
+        h('button.btn.primary', { onclick: () => { res('merge'); m.close(); } }, 'ادغام'),
+      ],onClose:()=>res(null) });
     });
     if (!mode) return;
     const data = LD.upgrade(r.data);
-    if (mode === 'replace') { const t = LD.now(); for (const col of LD.COLLECTIONS) for (const x of data[col]) x.updatedAt = t; LD.state.data = Object.assign(data, { meta: LD.state.data.meta }); }
+    try { await LD.recovery(LD.state.scope,await LD.crypto.encrypt(LD.state.session,LD.state.data),'before-restore');
+      await LD.recovery(LD.state.scope,text,'restore-source'); }
+    catch(e){LD.toast('نسخه بازیابی ثبت نشد؛ عملیات متوقف شد','warn');return;}
+    if (mode === 'replace') {
+      const old=LD.state.data,t=LD.now();
+      data.tombstones=Object.assign({},old.tombstones,data.tombstones);
+      for(const col of LD.COLLECTIONS){
+        const ids=new Set(data[col].map(x=>x.id));
+        for(const x of old[col])if(!ids.has(x.id))data.tombstones[x.id]=t;
+        for(const x of data[col]){ x.updatedAt=t; delete data.tombstones[x.id]; }
+      }
+      LD.state.data=Object.assign(data,{meta:old.meta});
+    }
     else LD.state.data = LD.merge(LD.state.data, data);
-    LD.changed(); LD.toast('بازیابی انجام شد'); LD.router.refresh();
+    LD.changed(); try { await LD.checkpoint(); LD.toast('بازیابی در این دستگاه ذخیره شد'); } catch(e) { LD.toast('ذخیره محلی تایید نشد','warn'); } LD.router.refresh();
   }
 
   async function changePassword() {
@@ -104,20 +116,21 @@
       onSave: async (v) => {
         if (v.p1.length < 12) { LD.toast('رمز کوتاه است', 'warn'); return false; }
         if (v.p1 !== v.p2) { LD.toast('تکرار رمز یکسان نیست', 'warn'); return false; }
-        LD.state.session = await LD.crypto.newSession(v.p1);
-        LD.state.baseRev = null; LD.state.dirty = true;
-        LD.state.baseRev = '__force__';
-        await LD.saveForceOverwrite();
-        LD.toast('رمز تغییر کرد. در دستگاه‌های دیگر با رمز جدید وارد شوید.');
+        try {
+          await LD.rotatePassword(v.p1);
+          LD.toast('رمز تغییر کرد. در دستگاه‌های دیگر با رمز جدید وارد شوید.');
+        } catch(e) { LD.toast('تغییر رمز تایید نشد: '+e.message,'warn'); return false; }
       },
     });
   }
-  /* بعد از تغییر رمز، فایل را با کلید جدید بازنویسی می‌کند (بعد از ادغام با نسخه فعلی) */
-  LD.saveForceOverwrite = async () => {
-    const be = LD.backend();
-    try { const remote = await be.read(); if (remote) { LD.state.baseRev = LD.crypto.header(remote).rev; } } catch (e) { /* */ }
-    await LD.save(true);
-  };
+
+  async function recoveryDialog() {
+    const items=await LD.listRecovery();
+    ui.modal({title:'نسخه‌های رمزدار محلی و بازیابی',body:h('div.set-grid',
+      h('p.small','نسخه‌های بازیابی به شکل فایل رمزدار دانلود می‌شوند؛ مقصد و رمز اصلی هر نسخه را بررسی کنید. نسخه‌ای در این بخش حذف نمی‌شود.'),
+      items.length?items.map((item,i)=>h('div.btn-row',h('span.small',item.reason+' — '+item.key.replace(/^replica:v2:|^recovery:v2:/,'')),
+        h('button.btn', {onclick:()=>LD.downloadFile('life-recovery-'+(i+1)+'.ldb',item.text,'application/octet-stream')},'دانلود'))):h('p.muted','نسخه‌ای موجود نیست.'))});
+  }
 
   const unitsEditor = () => ui.form({
     title: 'واحدها (کسب‌وکارها)', wide: true,
@@ -205,16 +218,16 @@
           h('p.muted.small', 'آخرین ذخیره: ' + J.fmt(LD.state.data.meta.savedAt.slice(0, 10)) + ' ' + new Date(LD.state.data.meta.savedAt).toLocaleTimeString('fa-IR')),
           LD.state.backend === 'github' ? h('p.small', 'نسخه کپی روی این کامپیوتر: ', h('b', mirrorName || 'ندارد')) : null,
           h('div.btn-row',
-            LD.state.backend === 'github' && LD.backends.folder.supported() ? h('button.btn', { onclick: async () => { try { await LD.backends.folder.pick(); await LD.save(true); LD.toast('نسخه کپی در پوشه ذخیره شد'); LD.router.refresh(); } catch (e) { if (e.name !== 'AbortError') LD.toast(e.message, 'warn'); } } }, ui.icon('folder', 16), mirrorName ? ' تغییر پوشه کپی' : ' کپی در پوشه OneDrive') : null,
-            LD.state.backend === 'github' ? h('button.btn', { onclick: async () => { if (await ui.confirm('توکن GitHub از این دستگاه حذف و برنامه قفل شود؟', 'قطع اتصال')) { await LD.save(true); await LD.github.logout(); localStorage.removeItem('ld.backend'); location.reload(); } } }, 'قطع اتصال GitHub') : null,
-            h('button.btn', { onclick: async () => { await LD.syncNow(); LD.toast('همگام شد'); LD.router.refresh(); } }, ui.icon('sync', 16), ' همگام‌سازی اکنون'),
+            LD.state.backend === 'github' && LD.backends.folder.supported() ? h('button.btn', { onclick: async () => { try { await LD.backends.folder.pick(); if(await LD.save(true)) LD.toast('همگام‌سازی اصلی انجام شد؛ وضعیت کپی پوشه را بررسی کنید'); LD.router.refresh(); } catch (e) { if (e.name !== 'AbortError') LD.toast(e.message, 'warn'); } } }, ui.icon('folder', 16), mirrorName ? ' تغییر پوشه کپی' : ' کپی در پوشه OneDrive') : null,
+            LD.state.backend === 'github' ? h('button.btn', { onclick: async () => { if (await ui.confirm('توکن GitHub از این دستگاه حذف و برنامه قفل شود؟', 'قطع اتصال')) { try { await LD.checkpoint(); await LD.github.logout(); localStorage.removeItem('ld.backend'); location.reload(); } catch(e) { LD.toast('ذخیره محلی تایید نشد؛ خروج متوقف شد','warn'); } } } }, 'قطع اتصال GitHub') : null,
+            h('button.btn', { onclick: async () => { if(await LD.syncNow())LD.toast('همگام شد'); LD.router.refresh(); } }, ui.icon('sync', 16), ' همگام‌سازی اکنون'),
             h('button.btn', { onclick: () => LD.app.switchStorage() }, 'تغییر محل ذخیره'),
             h('button.btn', { onclick: () => LD.app.lock() }, ui.icon('lock', 16), ' قفل کردن'),
             LD.app.installBtn()))),
         LD.state.backend === 'folder' ? await cloudCard() : null,
         LD.state.backend !== 'github' && LD.state.backend !== 'folder' ? ui.card('همگام‌سازی با GitHub (پیشنهادی برای گوشی)', h('div.set-grid',
           h('p.small', 'داده رمزگذاری‌شده در یک مخزن خصوصی GitHub نگه داشته می‌شود تا روی همه کامپیوترها و گوشی در دسترس باشد.'),
-          h('div.btn-row', h('button.btn.primary', { onclick: async () => { await LD.save(true); localStorage.removeItem('ld.backend'); location.reload(); } }, 'انتقال به GitHub')),
+          h('div.btn-row', h('button.btn.primary', { onclick: async () => { await LD.app.switchStorage(); } }, 'انتقال به GitHub')),
           h('p.muted.small', 'بعد از کلیک، برنامه قفل می‌شود؛ گزینه GitHub را بزنید. داده فعلی (از کش این دستگاه) در مخزن نوشته می‌شود.'))) : null,
         ui.card('اتصال OneDrive برای گوشی (اختیاری)', h('div.set-grid',
           h('p.small', 'روی کامپیوتر، پوشه OneDrive را انتخاب کنید تا خود OneDrive همگام کند. روی گوشی، این صفحه باید از یک آدرس https (مثل GitHub Pages) باز شود و با حساب مایکروسافت وارد شوید. راهنمای ساخت Client ID در فایل README-fa.md است.'),
@@ -223,7 +236,7 @@
           h('div.btn-row',
             h('button.btn', { onclick: () => { LD.onedrive.setCfg({ clientId: clientIn.value.trim() }); LD.toast('ذخیره شد'); } }, 'ذخیره Client ID'),
             od.connected ? h('button.btn', { onclick: async () => { await LD.onedrive.logout(); LD.router.refresh(); } }, 'قطع اتصال') : null,
-            h('button.btn.primary', { onclick: () => { LD.onedrive.setCfg({ clientId: clientIn.value.trim() }); localStorage.setItem('ld.backend', 'onedrive'); LD.save(true).finally(() => LD.onedrive.login().catch((e) => LD.toast(e.message, 'warn'))); } }, od.connected ? 'اتصال مجدد' : 'اتصال به OneDrive')))),
+            h('button.btn.primary', { onclick: async () => { try { await LD.checkpoint(); localStorage.setItem('ld.transfer',LD.state.scope); LD.onedrive.setCfg({ clientId: clientIn.value.trim() }); await LD.onedrive.login(); } catch(e){ LD.toast(e.message,'warn'); } } }, od.connected ? 'اتصال مجدد' : 'اتصال به OneDrive')))),
         ui.card('واحدها، دسته‌ها و ورود صوتی', h('div.btn-row',
           h('button.btn', { onclick: unitsEditor }, 'مدیریت واحدها'),
           LD.db.list('units').map((u) => h('button.btn', { onclick: () => categoriesEditor(u.id) }, 'دسته‌های ' + u.name)),
@@ -244,6 +257,7 @@
         ui.card('پشتیبان‌گیری، خروجی و ورود', h('div.btn-row',
           h('button.btn', { onclick: async () => LD.downloadFile('life-data-backup-' + LD.todayISO() + '.ldb', await LD.crypto.encrypt(LD.state.session, LD.state.data), 'application/octet-stream') }, 'دانلود پشتیبان رمزدار (.ldb)'),
           h('button.btn', { onclick: () => fileIn('.ldb', restoreLDB) }, 'بازیابی از پشتیبان'),
+          h('button.btn', { onclick: recoveryDialog }, 'نسخه‌های محلی و بازیابی'),
           h('button.btn', { onclick: exportCSV }, 'خروجی Excel (CSV) تراکنش‌ها'),
           h('button.btn', { onclick: () => fileIn('.csv,.txt', importCSV) }, 'ورود از CSV بانک'),
           h('button.btn.danger.ghost', { onclick: async () => { if (await ui.confirm('خروجی JSON رمزگذاری‌نشده است و هر کسی بتواند فایل را بخواند. ادامه می‌دهید؟', 'دانلود')) LD.downloadFile('life-data-' + LD.todayISO() + '.json', JSON.stringify(LD.state.data, null, 1), 'application/json'); } }, 'خروجی JSON (بدون رمز)'))),

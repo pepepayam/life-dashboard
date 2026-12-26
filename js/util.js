@@ -93,6 +93,32 @@ LD.idb = {
   },
   async get(k) { const db = await this.open(); return new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
   async set(k, v) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error); }); },
+  async getOrCreate(k,value) { const db=await this.open(); return new Promise((res,rej)=>{
+    const tx=db.transaction('kv','readwrite'), store=tx.objectStore('kv'), q=store.get(k);
+    let result;
+    q.onsuccess=()=>{result=q.result??value;if(q.result==null)store.put(value,k);};
+    tx.oncomplete=()=>res(result);tx.onerror=tx.onabort=()=>rej(tx.error);
+  }); },
+  async setMany(values) { const db=await this.open(); return new Promise((res,rej)=>{
+    const tx=db.transaction('kv','readwrite'), store=tx.objectStore('kv');
+    for(const [key,value] of Object.entries(values))store.put(value,key);
+    tx.oncomplete=()=>res(); tx.onerror=tx.onabort=()=>rej(tx.error);
+  }); },
+  async compareAndSet(k, expected, value) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const tx = db.transaction('kv', 'readwrite'), store = tx.objectStore('kv'), q = store.get(k);
+      let matched = false;
+      q.onsuccess = () => {
+        if ((q.result?.stamp ?? null) === expected) { matched = true; store.put(value, k); }
+      };
+      tx.oncomplete = () => res(matched);
+      tx.onerror = tx.onabort = () => rej(tx.error);
+    });
+  },
+  async keys() { const db = await this.open(); return new Promise((res, rej) => {
+    const q = db.transaction('kv').objectStore('kv').getAllKeys(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
+  }); },
   async del(k) { const db = await this.open(); return new Promise((res) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').delete(k); t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error); }); },
 };
 

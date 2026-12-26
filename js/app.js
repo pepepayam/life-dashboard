@@ -36,6 +36,12 @@ LD.app = (() => {
         h('button.opt', { onclick: () => onedriveSetup() }, h('b', '☁️ OneDrive آنلاین'), h('span', 'فقط اگر Client ID برنامه Azure دارید.')),
         h('button.opt', { onclick: () => { localStorage.setItem('ld.backend', 'local'); unlock(true); } }, h('b', '📱 فقط همین دستگاه'), h('span', 'داده در حافظه مرورگر می‌ماند؛ با «دانلود پشتیبان» می‌توانید آن را منتقل کنید.')),
         h('button.opt', { onclick: () => openFile() }, h('b', '📄 باز کردن فایل life-data.ldb'), h('span', 'یک فایل پشتیبان یا فایل داده را از گوشی/کامپیوتر باز کنید.'))),
+      h('button.btn', {onclick:async()=>{
+        try {
+          const items=await LD.listRecovery();
+          ui.modal({title:'فایل‌های رمزدار محفوظ',body:h('div.set-grid',items.length?items.map((v,i)=>h('div.btn-row',h('span.small',v.reason+' — '+v.key),h('button.btn',{onclick:()=>LD.downloadFile('life-recovery-'+(i+1)+'.ldb',v.text,'application/octet-stream')},'دانلود'))):h('p','نسخه‌ای موجود نیست'))});
+        }catch(e){LD.toast('خواندن نسخه‌های محلی ناموفق بود','warn');}
+      }},'دریافت نسخه‌های محفوظ روی دستگاه'),
       !fsOk ? h('p.muted.small', 'مرورگر شما انتخاب پوشه را پشتیبانی نمی‌کند (روی کامپیوتر از Chrome یا Edge استفاده کنید).') : null));
   }
 
@@ -74,7 +80,7 @@ LD.app = (() => {
       h('p.small.muted', 'Redirect URI: ', h('code', { dir: 'ltr' }, LD.onedrive.redirectUri())),
       location.protocol !== 'https:' && location.hostname !== 'localhost' ? h('p.err', 'این صفحه از آدرس https باز نشده؛ ورود به OneDrive کار نمی‌کند.') : null,
       h('div.btn-row', h('button.btn', { onclick: welcome }, 'بازگشت'),
-        h('button.btn.primary', { onclick: () => { if (!inp.value.trim()) return; LD.onedrive.setCfg({ clientId: inp.value.trim() }); localStorage.setItem('ld.backend', 'onedrive'); LD.onedrive.login().catch((e) => LD.toast(e.message, 'warn')); } }, 'ورود با حساب مایکروسافت'))));
+        h('button.btn.primary', { onclick: () => { if (!inp.value.trim()) return; LD.onedrive.setCfg({ clientId: inp.value.trim() }); LD.onedrive.login().catch((e) => LD.toast(e.message, 'warn')); } }, 'ورود با حساب مایکروسافت'))));
   }
 
   function openFile() {
@@ -97,64 +103,68 @@ LD.app = (() => {
     const pw2 = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'تکرار رمز عبور' });
     const msg = h('p.err');
     const status = h('p.muted.small', 'محل داده: ' + be.label + (name ? ' — ' + name : ''));
-    let mode = 'unlock', remoteText = null, cacheText = null, loaded = false;
-
-    const load = async (interactive) => {
-      msg.textContent = '';
-      if (backend === 'folder') { const ok = await LD.backends.folder.ensurePermission(interactive); if (!ok) { msg.textContent = interactive ? 'اجازه دسترسی به پوشه داده نشد' : ''; return false; } }
-      let readErr = null;
-      try { remoteText = importText === null ? await be.read() : importText; }
-      catch (e) { remoteText = null; readErr = e; }
-      cacheText = importText === null ? await LD.idb.get('cache') : null;
-      if (readErr) {
-        /* بدون دسترسی و بدون نسخه محلی، داشبورد خالی نساز (ممکن است داده روی سرور باشد) */
-        if (!cacheText) { msg.textContent = 'دسترسی به محل داده ممکن نشد: ' + readErr.message + ' — اینترنت را بررسی و دوباره «باز کردن» را بزنید.'; loaded = false; return false; }
-        status.textContent += ' — دسترسی ممکن نشد (' + readErr.message + ')؛ از نسخه ذخیره‌شده روی این دستگاه استفاده می‌شود.';
-      }
-      mode = (remoteText || cacheText) ? 'unlock' : 'create';
-      loaded = true;
-      render();
-      return true;
+    let mode='unlock', remoteText=null, record=null, scope=null, loaded=false, transfer=null, loadJob=null;
+    const load = async interactive => {
+      if(loadJob)return loadJob;
+      loadJob=(async()=>{
+        msg.textContent='';
+        scope=await LD.scopeFor(backend);
+        record=await LD.getReplica(scope);
+        remoteText=null; transfer=null;
+        if(importText!==null) { loaded=true; mode='unlock'; render(); return true; }
+        // Offline opening needs no network round trip if an encrypted replica exists.
+        if(!record && backend!=='local') {
+          try {
+            if(backend==='folder' && !(await LD.backends.folder.ensurePermission(interactive)))throw new Error('اجازه دسترسی به پوشه داده نشد');
+            remoteText=(await LD.readRemote(be)).text;
+          } catch(e) {
+            msg.textContent='دسترسی به محل داده ممکن نشد: '+e.message+'؛ دوباره تلاش کنید.';
+            loaded=false; return false;
+          }
+        }
+        if(!record && remoteText===null) {
+          const from=localStorage.getItem('ld.transfer');
+          if(from && from!==scope)transfer=await LD.getReplica(from);
+        }
+        if(transfer) status.textContent+=' — نسخه مبدا برای انتقال آماده است؛ مبدا حذف نمی‌شود.';
+        if(record?.legacy) status.textContent+=' — نسخه مشترک برنامه قدیمی؛ مقصد را بررسی کنید.';
+        if(record?.pending) status.textContent+=' — تغییرات محلی در انتظار همگام‌سازی هستند.';
+        mode=(record || remoteText!==null || transfer)?'unlock':'create';
+        loaded=true; render(); return true;
+      })().finally(()=>{loadJob=null;});
+      return loadJob;
     };
 
-    const go = async () => {
-      if (btn.disabled) return;
-      btn.disabled = true;
+    const go=async()=>{
+      if(btn.disabled)return;
+      btn.disabled=true;
       try {
-        /* نسخه کپی در پوشه OneDrive: اجازه دسترسی را با همین کلیک بگیر */
-        if (backend === 'github' && (await LD.idb.get('dirHandle'))) { try { await LD.backends.folder.ensurePermission(true); } catch (e) { /* */ } }
-        if (!loaded && !(await load(true))) { btn.disabled = false; return; }
-        if (!pw.value) { msg.textContent = 'رمز را وارد کنید'; btn.disabled = false; return; }
-        btn.textContent = 'در حال باز کردن…';
-        if (mode === 'create') {
-          if (pw.value.length < 12) throw new Error('رمز جدید باید حداقل ۱۲ کاراکتر باشد');
-          if (pw.value !== pw2.value) throw new Error('تکرار رمز یکسان نیست');
-          LD.state.session = await LD.crypto.newSession(pw.value);
-          LD.state.data = LD.defaultData();
-          LD.state.backend = backend; LD.state.dirty = true;
-          await LD.save(true);
-        } else {
-          let text = remoteText || cacheText;
-          if (importText !== null) {
-            const r = await LD.crypto.decrypt(text, { password: pw.value });
-            if ((await LD.idb.get('cache')) && !(await ui.confirm('باز کردن این فایل، نسخه ذخیره‌شده روی دستگاه را جایگزین می‌کند. ادامه می‌دهید؟', 'جایگزینی'))) throw new Error('باز کردن فایل لغو شد');
-            await LD.openText(text, pw.value, r);
-            localStorage.setItem('ld.backend', 'local');
-          } else await LD.openText(text, pw.value);
-          LD.state.backend = backend;
-          if (remoteText && cacheText && cacheText !== remoteText) {
-            /* تغییرات ذخیره‌نشده آفلاین در این دستگاه را ادغام کن */
-            try { const c = await LD.crypto.decrypt(cacheText, { session: LD.state.session }); if (c.data.meta.savedAt > LD.state.data.meta.savedAt || c.data.meta.rev !== LD.state.data.meta.rev) { LD.state.data = LD.merge(LD.state.data, LD.upgrade(c.data)); LD.state.dirty = true; } } catch (e) { /* کش با رمز دیگری است */ }
-          }
-          if (!remoteText && backend !== 'local') LD.state.dirty = true;
-          if (LD.state.dirty) LD.save(true);
+        if(backend==='github' && await LD.idb.get('dirHandle'))await LD.backends.folder.ensurePermission(true).catch(()=>false);
+        if(!loaded && !(await load(true)))return;
+        if(!pw.value)throw new Error('رمز را وارد کنید');
+        btn.textContent='در حال باز کردن…';
+        if(mode==='create') {
+          if(pw.value.length<12)throw new Error('رمز جدید باید حداقل ۱۲ کاراکتر باشد');
+          if(pw.value!==pw2.value)throw new Error('تکرار رمز یکسان نیست');
         }
-        pw.value = pw2.value = '';
+        if(record?.legacy && importText===null && !(await ui.confirm('نسخه محلی از برنامه قدیمی آمده و قبلاً برای همه محل‌ها مشترک بود. آیا متعلق به همین محل ذخیره است؟ نسخه قدیمی پاک نمی‌شود.','تایید محل',false)))return;
+        if(importText!==null && record?.text && !(await ui.confirm('نسخه قبلی محلی در بخش بازیابی حفظ می‌شود. فایل انتخابی باز شود؟','باز کردن')))return;
+        if(transfer && !(await ui.confirm('محل جدید خالی است. یک کپی از داده مبدا در آن ایجاد شود؟ نسخه مبدا حذف نمی‌شود.','انتقال',false)))return;
+        // Load and write the new local journal only after authentication.
+        await LD.openReplica({backend,scope,record,remoteText,password:pw.value,importText:importText || transfer?.text || null,create:mode==='create'});
+        localStorage.setItem('ld.backend',backend);
+        localStorage.removeItem('ld.transfer');
+        pw.value=pw2.value='';
         document.getElementById('gate').replaceChildren();
         start();
-      } catch (e) {
-        pw.value = pw2.value = '';
-        msg.textContent = e.message; btn.disabled = false; btn.textContent = mode === 'create' ? 'ساخت' : 'باز کردن';
+        if(backend!=='local') {
+          if(backend==='folder')await LD.backends.folder.ensurePermission(true).catch(()=>false);
+          LD.save(true);
+        }
+      } catch(e) {
+        pw.value=pw2.value=''; msg.textContent=e.message;
+      } finally {
+        btn.disabled=false; btn.textContent=mode==='create'?'ساخت':'باز کردن';
       }
     };
     const btn = h('button.btn.primary.wide', { onclick: go }, 'باز کردن');
@@ -171,7 +181,7 @@ LD.app = (() => {
     };
     render();
     /* اگر دسترسی از قبل هست، فایل را بی‌درنگ بخوان */
-    if (backend !== 'folder' || (await LD.backends.folder.ensurePermission(false)) || interactiveFirst) load(interactiveFirst).catch((e) => (msg.textContent = e.message));
+    load(interactiveFirst).catch(e=>{msg.textContent=e.message;});
   }
 
   /* ---------- پوسته ---------- */
@@ -229,34 +239,25 @@ LD.app = (() => {
   }
 
   async function lock() {
-    if (locking) return;
-    locking = true;
-    if (LD.state.dirty) await LD.save(true);
-    location.hash = '';
-    location.reload();
+    if(locking)return;
+    locking=true;
+    try {
+      await LD.checkpoint();
+      location.hash=''; location.reload();
+      setTimeout(()=>{locking=false;},1000);
+    }catch(e){locking=false;LD.toast('ذخیره محلی تایید نشد؛ قبل از قفل، پشتیبان رمزدار بگیرید','warn');}
   }
   async function switchStorage() {
-    if (LD.state.dirty) await LD.save(true);
-    if (!(await ui.confirm('برای تغییر محل ذخیره، برنامه قفل می‌شود و محل جدید را انتخاب می‌کنید. اگر محل جدید فایل نداشته باشد، داده فعلی در آن نوشته می‌شود.', 'ادامه', false))) return;
-    localStorage.removeItem('ld.backend');
-    location.reload();
-  }
-
-  /* دریافت تغییرات دستگاه‌های دیگر */
-  async function pull() {
-    const st = LD.state;
-    if (locking || !st.data || st.saving || st.backend === 'local' || document.visibilityState !== 'visible') return;
-    if (document.querySelector('.modal-back')) return;
+    if(!(await ui.confirm('نسخه مبدا محفوظ می‌ماند. اگر محل جدید خالی باشد، می‌توانید یک کپی به آن منتقل کنید. ادامه؟','ادامه',false)))return;
     try {
-      const text = await LD.backend().read();
-      if (!text || LD.crypto.header(text).rev === st.baseRev) return;
-      const r = await LD.crypto.decrypt(text, { session: st.session });
-      st.data = st.dirty ? LD.merge(st.data, LD.upgrade(r.data)) : LD.upgrade(r.data);
-      st.baseRev = r.data.meta.rev;
-      await LD.idb.set('cache', text);
-      if (st.dirty) LD.save(); else LD.setSaveStatus('saved', 'به‌روز شد');
-      LD.router.refresh();
-    } catch (e) { console.warn('pull', e); }
+      await LD.checkpoint();
+      localStorage.setItem('ld.transfer',LD.state.scope);
+      localStorage.removeItem('ld.backend'); location.reload();
+    }catch(e){LD.toast('ذخیره محلی تایید نشد؛ انتقال متوقف شد','warn');}
+  }
+  async function pull() {
+    if(locking || !LD.state.data || LD.state.saving || LD.state.backend==='local' || document.visibilityState!=='visible' || document.querySelector('.modal-back'))return;
+    await LD.save(true);
   }
 
   let lastActive = Date.now(), locking = false;
@@ -266,7 +267,7 @@ LD.app = (() => {
     document.getElementById('app').hidden = false;
     shell();
     LD.router.render();
-    LD.setSaveStatus(LD.state.backend === 'local' ? 'offline' : 'saved');
+    LD.setSaveStatus(LD.state.backend === 'local' ? 'offline' : LD.state.dirty ? 'waiting' : 'pending');
     ['pointerdown', 'keydown', 'scroll'].forEach((ev) => document.addEventListener(ev, () => (lastActive = Date.now()), { passive: true, capture: true }));
     const checkLock = () => {
       const min = Number(LD.state.data.settings.autoLockMin) || 0;
@@ -292,6 +293,10 @@ LD.app = (() => {
       history.replaceState(null, '', location.pathname + location.hash);
     }
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+    const previousBackend=localStorage.getItem('ld.backend');
+    if(previousBackend && LD.backends[previousBackend]) {
+      try { await LD.bindLegacy(await LD.scopeFor(previousBackend)); } catch(e) { LD.toast('نسخه قدیمی در بازیابی حفظ شده است','warn'); }
+    }
     try { if (await LD.onedrive.handleRedirect()) localStorage.setItem('ld.backend', 'onedrive'); }
     catch (e) { LD.toast('ورود به OneDrive ناموفق: ' + e.message, 'warn'); }
     if (!window.crypto || !crypto.subtle) { gate(h('p.err', 'این مرورگر رمزنگاری امن را پشتیبانی نمی‌کند. صفحه را با Chrome/Edge به‌روز یا از آدرس https باز کنید.')); return; }
