@@ -56,6 +56,7 @@ LD.db = {
   list(col) { return (LD.state.data[col] || []); },
   get(col, id) { return this.list(col).find((x) => x.id === id); },
   put(col, obj) {
+    if(LD.state.restoring)throw new Error('بازیابی در حال ثبت است؛ دوباره تلاش کنید');
     const arr = LD.state.data[col] || (LD.state.data[col] = []);
     const t = LD.now();
     for (const k in obj) if (obj[k] === undefined) delete obj[k];
@@ -67,13 +68,14 @@ LD.db = {
     return obj.id;
   },
   remove(col, id) {
+    if(LD.state.restoring)throw new Error('بازیابی در حال ثبت است؛ دوباره تلاش کنید');
     const arr = LD.state.data[col] || [];
     const i = arr.findIndex((x) => x.id === id);
     if (i >= 0) arr.splice(i, 1);
     LD.state.data.tombstones[id] = LD.now();
     LD.changed();
   },
-  setSettings(patch) { Object.assign(LD.state.data.settings, patch, { updatedAt: LD.now() }); LD.changed(); },
+  setSettings(patch) { if(LD.state.restoring)throw new Error('بازیابی در حال ثبت است؛ دوباره تلاش کنید'); Object.assign(LD.state.data.settings, patch, { updatedAt: LD.now() }); LD.changed(); },
 };
 
 LD.onChange = (fn) => LD.state.listeners.push(fn);
@@ -154,16 +156,39 @@ LD.backends = {
         await w.close();
       } catch (e) { try { await w.abort(); } catch (_) {} throw e; }
     },
-    async backup(text) {
-      const dir = await this.ensurePermission(false);
-      const bdir = await dir.getDirectoryHandle('backups', { create: true });
-      const name = 'life-data-' + LD.todayISO() + '.ldb';
-      const fh = await bdir.getFileHandle(name, { create: true });
-      const w = await fh.createWritable(); await w.write(text); await w.close();
-      const names = [];
-      for await (const [n] of bdir.entries()) if (/^life-data-.*\.ldb$/.test(n)) names.push(n);
-      names.sort();
-      while (names.length > 30) await bdir.removeEntry(names.shift());
+    backupScope:()=>LD.scopeFor('folder'),
+    async backupDir(target,create=false) {
+      if(await this.backupScope()!==target)throw new Error('پوشه پشتیبان تغییر کرده');
+      const dir=await this.ensurePermission(false);
+      if(!dir || await this.backupScope()!==target)throw new Error('دسترسی پوشه پشتیبان تایید نشد');
+      try{return await dir.getDirectoryHandle('backups',{create});}
+      catch(e){if(e.name==='NotFoundError'&&!create)return null;throw e;}
+    },
+    async backupRead(name,target) {
+      if(!LD.backups.validName(name))throw new Error('نام پشتیبان نامعتبر');
+      const dir=await this.backupDir(target);
+      if(!dir)return null;
+      try{return await (await (await dir.getFileHandle(name)).getFile()).text();}
+      catch(e){if(e.name==='NotFoundError')return null;throw e;}
+    },
+    async backupPut(name,text,target) {
+      if(!LD.backups.validName(name)||await LD.backups.digest(text)!==name.split('-').at(-1).slice(0,-4))throw new Error('نام یا محتوای پشتیبان نامعتبر');
+      const dir=await this.backupDir(target,true);
+      const old=await this.backupRead(name,target);
+      if(old===text)return;
+      if(old!==null)throw new Error('نسخه موجود جایگزین نمی‌شود');
+      const fh=await dir.getFileHandle(name,{create:true});
+      const w=await fh.createWritable({mode:'exclusive'});
+      try {
+        const existing=await (await fh.getFile()).text();
+        if(existing!==''&&existing!==text)throw new Error('نسخه پشتیبان هم‌زمان ایجاد شده');
+        await w.write(text);await w.close();
+      }catch(e){try{await w.abort();}catch(_){}throw e;}
+    },
+    async backupList(target) {
+      const dir=await this.backupDir(target);if(!dir)return [];
+      const rows=[];for await(const [name,h] of dir.entries())if(h.kind==='file'&&LD.backups.validName(name))rows.push({name});
+      return rows;
     },
     async name() { const d = await LD.idb.get('dirHandle'); return d ? d.name : ''; },
   },
@@ -174,7 +199,10 @@ LD.backends = {
     read: () => LD.onedrive.read(LD.DATA_FILE),
     readVersion: () => LD.onedrive.readVersion(LD.DATA_FILE),
     write: (text, version) => LD.onedrive.write(LD.DATA_FILE, text, version),
-    backup: (text) => LD.onedrive.write('backups/life-data-' + LD.todayISO() + '.ldb', text),
+    backupScope:()=>LD.scopeFor('onedrive'),
+    backupPut:(name,text,target)=>LD.onedrive.backupPut(name,text,target),
+    backupRead:(name,target)=>LD.onedrive.backupRead(name,target),
+    backupList:target=>LD.onedrive.backupList(target),
     name: async () => 'OneDrive/LifeDashboard',
   },
   /* فقط همین دستگاه (کش مرورگر) */
@@ -310,7 +338,7 @@ LD.checkpoint = () => {
   const job = journalQueue.then(async () => {
     const st = LD.state;
     if (!st.data || !st.session || !st.scope) throw new Error('محل ذخیره محلی آماده نیست');
-    const generation = st.generation;
+    const generation = st.generation, checkpointSession=st.session, checkpointScope=st.scope;
     const snapshot = LD.clone(st.data);
     // Every edit receives a unique revision; checkpoint metadata never claims a later edit was sent.
     if (st.durable !== generation || st.dirty && !snapshot.meta.rev) {
@@ -318,7 +346,7 @@ LD.checkpoint = () => {
       st.data.meta = LD.clone(snapshot.meta);
     }
     try {
-    const text = await LD.crypto.encrypt(st.session,snapshot);
+    const text = await LD.crypto.encrypt(checkpointSession,snapshot);
     const record = {stamp:LD.uid(),text,baseText:st.baseText,attemptText:st.attemptText,pending:st.backend !== 'local' && st.dirty};
       if (!(await LD.idb.compareAndSet(LD.replicaKey(st.scope),st.stamp,record))) {
         await LD.recovery(st.scope,text,'other-tab');
@@ -326,6 +354,7 @@ LD.checkpoint = () => {
       }
       st.stamp = record.stamp; st.durable = generation; st.cacheError = false;
       if (st.backend === 'local' && st.generation === generation) st.dirty = false;
+      LD.backups?.afterCheckpoint(checkpointScope,text,checkpointSession).catch(()=>{});
       return {text,snapshot,generation};
     } catch (e) {
       st.cacheError = true;
@@ -334,6 +363,28 @@ LD.checkpoint = () => {
     }
   });
   journalQueue = job.catch(() => {});
+  return job;
+};
+
+// Commit a prepared restore atomically to the local journal BEFORE changing live state.
+LD.commitRestore = (next,scope,generation,session) => {
+  const job=journalQueue.then(async()=>{
+    const st=LD.state;
+    if(st.scope!==scope||st.generation!==generation||st.session!==session)throw new Error('داده یا نشست تغییر کرده است');
+    st.restoring=true;
+    try{
+      const snapshot=LD.clone(next);
+      snapshot.meta.rev=LD.uid();snapshot.meta.savedAt=LD.now();
+      const text=await LD.crypto.encrypt(session,snapshot);
+      if(st.scope!==scope||st.generation!==generation||st.session!==session)throw new Error('داده یا نشست تغییر کرده است');
+      const record={stamp:LD.uid(),text,baseText:st.baseText,attemptText:st.attemptText,pending:st.backend!=='local'};
+      if(!await LD.idb.compareAndSet(LD.replicaKey(scope),st.stamp,record))throw LD.conflict('نسخه محلی در تب دیگری تغییر کرد؛ بازیابی اعمال نشد');
+      st.data=snapshot;st.generation=generation+1;st.durable=st.generation;st.stamp=record.stamp;st.cacheError=false;st.dirty=record.pending;
+      LD.backups?.afterCheckpoint(scope,text,session).catch(()=>{});
+      return true;
+    }finally{st.restoring=false;}
+  });
+  journalQueue=job.catch(()=>{});
   return job;
 };
 
@@ -434,6 +485,7 @@ LD.syncCore = async (manual=false) => {
     if (!st.dirty && observed.text !== null) {
       st.attemptText=null; await LD.checkpoint();
       if(be.mirror)await be.mirror(observed.text);
+      if(LD.backups)await LD.backups.publishCurrent(st.scope,be,st.scope).catch(e=>console.warn('backup',e));
       LD.setSaveStatus(st.dirty ? 'waiting' : 'saved',st.dirty ? 'تغییر جدید در انتظار همگام‌سازی' : 'به‌روز شد');
       if(st.dirty)LD.scheduleSave();
       return !st.dirty;
@@ -449,11 +501,8 @@ LD.syncCore = async (manual=false) => {
     if (st.generation === cp.generation) st.dirty=false;
     await LD.checkpoint();
     LD.setSaveStatus(st.dirty ? 'waiting' : 'saved');
-    // Backup failure must not mark unconfirmed edits as uploaded.
-    try {
-      const k='lastBackup:v2:' + st.scope;
-      if (await LD.idb.get(k) !== LD.todayISO()) { await be.backup(cp.text); await LD.idb.set(k,LD.todayISO()); }
-    } catch(e) { console.warn('backup',e); LD.toast('ذخیره اصلی انجام شد؛ پشتیبان روزانه ناموفق بود','warn'); }
+    // The backup archive has its own status, independent of primary synchronization.
+    if(LD.backups)await LD.backups.publishCurrent(st.scope,be,st.scope).catch(e=>console.warn('backup',e));
     if (st.backend === 'folder') LD.cloud?.schedule();
     if (st.dirty) LD.scheduleSave();
     return !st.dirty;
@@ -513,7 +562,7 @@ LD.syncNow = async () => {
 };
 window.addEventListener('beforeunload',e=>{
   const st=LD.state;
-  if (st.data && (st.cacheError || st.durable !== st.generation)) { e.preventDefault(); e.returnValue=''; }
+  if (st.data && (st.restoring || st.cacheError || st.durable !== st.generation)) { e.preventDefault(); e.returnValue=''; }
 });
 document.addEventListener('visibilitychange',()=>{
   if (document.visibilityState === 'hidden' && LD.state.data && LD.state.dirty) LD.checkpoint().catch(()=>{});

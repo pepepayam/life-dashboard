@@ -123,7 +123,53 @@ LD.onedrive = (() => {
     if(r.status===409 || r.status===412)throw Object.assign(new Error('فایل OneDrive هم‌زمان تغییر کرد؛ نسخه محلی محفوظ است'),{code:'SYNC_CONFLICT'});
     if(!r.ok)throw new Error('نوشتن OneDrive ناموفق ('+r.status+')');
   }
+  async function backupFolder(target,create=false) {
+    if(await LD.scopeFor('onedrive')!==target)throw new Error('مقصد پشتیبان تغییر کرده است');
+    const t=await token(),headers={Authorization:'Bearer '+t};
+    await verifyDrive(headers);
+    if(await LD.scopeFor('onedrive')!==target)throw new Error('مقصد پشتیبان تغییر کرده است');
+    // Create only the archive directory inside the configured application folder.
+    const url=itemUrl('backups'),response=await fetch(url+'?$select=id,folder',{cache:'no-store',headers});
+    if(response.ok){const obj=await response.json();if(!obj.id||!obj.folder)throw new Error('پوشه پشتیبان نامعتبر');return {headers};}
+    if(response.status!==404)throw new Error('دسترسی پوشه پشتیبان ناموفق');
+    if(!create)return null;
+    const parent='https://graph.microsoft.com/v1.0/me/drive/root:/'+encodeURIComponent(FOLDER)+':/children';
+    const made=await fetch(parent,{method:'POST',cache:'no-store',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({name:'backups',folder:{},'@microsoft.graph.conflictBehavior':'fail'})});
+    if(!made.ok && made.status!==409)throw new Error('ساخت پوشه پشتیبان ناموفق');
+    return backupFolder(target,false);
+  }
+  async function backupRead(name,target) {
+    if(!LD.backups.validName(name)||await LD.scopeFor('onedrive')!==target)throw new Error('مقصد یا نام پشتیبان نامعتبر');
+    if(!await backupFolder(target))return null;
+    const r=await readVersion('backups/'+name);
+    if(await LD.scopeFor('onedrive')!==target)throw new Error('مقصد تغییر کرده است');
+    return r.text;
+  }
+  async function backupPut(name,text,target) {
+    if(!LD.backups.validName(name)||!name.startsWith('life-v3-')||!name.endsWith(await LD.backups.digest(text)+'.ldb'))throw new Error('تمامیت پشتیبان تایید نشد');
+    if(!await backupFolder(target,true))throw new Error('پوشه پشتیبان یافت نشد');
+    const path='backups/'+name,r=await readVersion(path);
+    if(await LD.scopeFor('onedrive')!==target)throw new Error('مقصد تغییر کرده است');
+    if(r.text===text)return;
+    if(r.text!==null)throw new Error('نسخه پشتیبان موجود است؛ جایگزین نمی‌شود');
+    await write(path,text,r.version);
+  }
+  async function backupList(target) {
+    const folder=await backupFolder(target);if(!folder)return [];
+    let url=itemUrl('backups')+':/children?$select=name,size,file&$top=200',rows=[],pages=0;
+    while(url){
+      const u=new URL(url);
+      if(u.protocol!=='https:'||u.hostname!=='graph.microsoft.com'||!u.pathname.startsWith('/v1.0/')||++pages>100)throw new Error('صفحه فهرست پشتیبان نامعتبر یا بیش از حد طولانی است');
+      if(await LD.scopeFor('onedrive')!==target)throw new Error('مقصد تغییر کرده است');
+      const r=await fetch(url,{cache:'no-store',headers:folder.headers});
+      if(!r.ok)throw new Error('فهرست پشتیبان OneDrive ناموفق');
+      const j=await r.json();if(!Array.isArray(j.value))throw new Error('فهرست پشتیبان نامعتبر');
+      rows.push(...j.value.filter(x=>x.file&&LD.backups.validName(x.name)).map(x=>({name:x.name,size:x.size})));
+      url=j['@odata.nextLink']||null;
+    }
+    return rows;
+  }
   async function logout() { await LD.credentials.del('od.refresh'); accessToken = null; setCfg({ connected: false }); }
 
-  return { login, handleRedirect, read, readVersion, write, logout, cfg, setCfg, redirectUri };
+  return { login, handleRedirect, read, readVersion, write, logout, cfg, setCfg, redirectUri,backupRead,backupPut,backupList };
 })();

@@ -76,37 +76,87 @@
   }
 
   async function restoreLDB(file) {
-    const text = await file.text();
-    let pw = null, r;
-    try { r = await LD.crypto.decrypt(text, { session: LD.state.session }); }
-    catch (e) {
-      if (e.code !== 'NEED_PASSWORD') { LD.toast(e.message, 'warn'); return; }
-      try { pw = await ui.askPassword('رمز فایل پشتیبان را وارد کنید:'); r = await LD.crypto.decrypt(text, { password: pw }); } catch (e2) { LD.toast(e2.message, 'warn'); return; }
-    }
-    const mode = await new Promise((res) => {
-      const m = ui.modal({ title: 'بازیابی پشتیبان', body: h('p', 'فایل ذخیره‌شده در ' + J.fmt(r.data.meta.savedAt.slice(0, 10)) + ' است. داده‌ها ادغام شوند یا جایگزین؟'), actions: [
-        h('button.btn', { onclick: () => { res(null); m.close(); } }, 'انصراف'),
-        h('button.btn.danger', { onclick: () => { res('replace'); m.close(); } }, 'جایگزینی کامل'),
-        h('button.btn.primary', { onclick: () => { res('merge'); m.close(); } }, 'ادغام'),
-      ],onClose:()=>res(null) });
-    });
-    if (!mode) return;
-    const data = LD.upgrade(r.data);
-    try { await LD.recovery(LD.state.scope,await LD.crypto.encrypt(LD.state.session,LD.state.data),'before-restore');
-      await LD.recovery(LD.state.scope,text,'restore-source'); }
-    catch(e){LD.toast('نسخه بازیابی ثبت نشد؛ عملیات متوقف شد','warn');return;}
-    if (mode === 'replace') {
-      const old=LD.state.data,t=LD.now();
-      data.tombstones=Object.assign({},old.tombstones,data.tombstones);
-      for(const col of LD.COLLECTIONS){
-        const ids=new Set(data[col].map(x=>x.id));
-        for(const x of old[col])if(!ids.has(x.id))data.tombstones[x.id]=t;
-        for(const x of data[col]){ x.updatedAt=t; delete data.tombstones[x.id]; }
+    let text,pw,r;
+    const scope=LD.state.scope, generation=LD.state.generation;
+    try {
+      text=await file.text();
+      try { r=await LD.backups.inspect(text); }
+      catch(e) {
+        if(e.code!=='NEED_PASSWORD')throw e;
+        pw=await ui.askPassword('رمز فایل پشتیبان را وارد کنید:');
+        r=await LD.backups.inspect(text,LD.state.session,pw);
       }
-      LD.state.data=Object.assign(data,{meta:old.meta});
-    }
-    else LD.state.data = LD.merge(LD.state.data, data);
-    LD.changed(); try { await LD.checkpoint(); LD.toast('بازیابی در این دستگاه ذخیره شد'); } catch(e) { LD.toast('ذخیره محلی تایید نشد','warn'); } LD.router.refresh();
+      if(!r.complete)throw new Error('این فایل نسخه کامل نیست؛ برای جلوگیری از حذف ناخواسته، بازیابی متوقف شد');
+    }catch(e){LD.toast(e.message,'warn');return;}
+    const names={transactions:'تراکنش‌ها',accounts:'حساب‌ها',people:'اشخاص',loans:'وام‌ها',csLots:'محموله‌ها',projects:'پروژه‌ها',vault:'گاوصندوق',cafeSales:'فروش کافه'};
+    const mode=await new Promise(res=>{
+      let m;const done=v=>{res(v);m.close();};
+      m=ui.modal({title:'پیش‌نمایش پشتیبان تاییدشده',body:h('div.set-grid',
+        h('p','تاریخ نسخه: '+J.fmt(LD.isoOf(new Date(r.data.meta.savedAt)))+' — '+new Date(r.data.meta.savedAt).toLocaleTimeString('fa-IR')),
+        h('p.muted.small','فایل رمزگشایی و اعتبارسنجی شد. تعداد رکوردها (پشتیبان / فعلی):'),
+        ...Object.entries(r.counts).filter(([k])=>names[k]).map(([k,count])=>h('div.btn-row',h('span',names[k]),h('b',LD.fmt(count)+' / '+LD.fmt(LD.db.list(k).length)))),
+        h('p.small','ادغام، رکوردها را طبق زمان و سابقه حذف ترکیب می‌کند. جایگزینی کامل، محتوای نسخه انتخابی را جایگزین می‌کند. ابتدا نسخه فعلی حفظ می‌شود و تغییر با مقصد فعلی همگام خواهد شد.')),
+        actions:[h('button.btn',{onclick:()=>done(null)},'انصراف'),h('button.btn.danger',{onclick:()=>done('replace')},'جایگزینی کامل'),h('button.btn.primary',{onclick:()=>done('merge')},'ادغام')],
+        onClose:()=>res(null)});
+    });
+    if(!mode)return;
+    if(mode==='replace' && !(await ui.confirm('نسخه فعلی با پشتیبان انتخابی جایگزین می‌شود. نسخه قبلی رمزدار حفظ خواهد شد. ادامه؟','جایگزینی')))return;
+    try {
+      await LD.backups.restore(text,mode,pw,scope,generation);
+      LD.toast('بازیابی در این دستگاه تایید شد؛ نسخه پیش از بازیابی محفوظ است');
+      LD.scheduleSave();
+    }catch(e){LD.toast('بازیابی تایید نشد: '+e.message,'warn');}
+  }
+
+  async function archiveDialog() {
+    const scope=LD.state.scope, backend=LD.backend(), rows=await LD.backups.list(scope);
+    const textDate=at=>{try{return J.fmt(LD.isoOf(new Date(at)))+' · '+new Date(at).toLocaleTimeString('fa-IR');}catch(e){return at;}};
+    const body=h('div.set-grid',h('p.small','نسخه‌های روزانه، هفتگی و ماهانه رمزدار هستند. نسخه‌های قبلی بازنویسی نمی‌شوند. تاریخ‌ها شمسی نمایش داده می‌شوند؛ دوره‌بندی خودکار UTC است.'));
+    const open=async text=>restoreLDB({text:async()=>text});
+    const verify=async text=>{
+      try {
+        let r;try{r=await LD.backups.inspect(text);}catch(e){if(e.code!=='NEED_PASSWORD')throw e;r=await LD.backups.inspect(text,LD.state.session,await ui.askPassword('رمز این نسخه را وارد کنید:'));}
+        if(!r.complete)throw new Error('نسخه کامل نیست');
+        LD.toast('رمزگشایی و ساختار پایه نسخه تایید شد؛ '+LD.fmt(r.counts.transactions)+' تراکنش');
+      }catch(e){LD.toast('اعتبارسنجی ناموفق: '+e.message,'warn');}
+    };
+    if(LD.backups.status().error)body.append(h('p.err','پشتیبان محلی خودکار تایید نشد: '+LD.backups.status().error));
+    const status=h('p.muted.small');
+    const localRows=await Promise.all(rows.map(async r=>{
+      const copies=await LD.backups.copies(r);
+      return h('div.set-grid',h('b',(LD.backups.labels[r.kind]||r.kind)+' — '+textDate(r.at)),h('span.small.muted','نسخه داده: '+textDate(r.savedAt)+' · '+LD.fmt(new TextEncoder().encode(r.text).length/1024,1)+' کیلوبایت'),
+        r.restoreReady===false?h('p.err','ساختار نسخه کامل نیست؛ فقط برای بررسی و دانلود نگه داشته شده است'):null,
+        h('span.small',copies.length?'بازخوانی بیرونی تایید شده: '+copies.join('، '):'نسخه محلی؛ کپی بیرونی هنوز تایید نشده'),
+        h('div.btn-row',h('button.btn',{onclick:()=>LD.downloadFile(r.name,r.text,'application/octet-stream')},'دانلود'),
+          h('button.btn',{onclick:async()=>{if(await LD.backups.digest(r.text)!==r.hash){LD.toast('تمامیت فایل تایید نشد','warn');return;}await verify(r.text);}},'بررسی'),
+          h('button.btn.primary',{onclick:async()=>{if(await LD.backups.digest(r.text)!==r.hash){LD.toast('تمامیت فایل تایید نشد','warn');return;}await open(r.text);}},'بازیابی')));
+    }));
+    body.append(h('div.btn-row',h('button.btn.primary',{onclick:async()=>{try{await LD.backups.createManual();m.close();await archiveDialog();}catch(e){LD.toast(e.message,'warn');}}},'ساخت نسخه همین حالا'),
+      h('button.btn',{onclick:async()=>{try{const plan=await LD.backups.cleanupPlan(scope);if(!plan.length){LD.toast('نسخه مازاد تاییدشده موجود نیست');return;}if(await ui.confirm(LD.fmt(plan.length)+' نسخه خودکار قدیمی که قبلاً بیرون دستگاه بازخوانی شده‌اند، فقط از حافظه این مرورگر حذف شوند؟','پاک‌سازی محلی')){const n=await LD.backups.cleanup(scope,plan.map(r=>r.key),targets);LD.toast(LD.fmt(n)+' نسخه مازاد با بازخوانی مجدد حذف شد');m.close();await archiveDialog();}}catch(e){LD.toast(e.message,'warn');}}},'پاک‌سازی نسخه‌های مازاد محلی')));
+    body.append(status,h('h4','نسخه‌های این دستگاه'),...(localRows.length?localRows:[h('p.muted','هنوز نسخه زمان‌دار وجود ندارد')]));
+    const remotes=h('div.set-grid');
+    const targets=[];
+    if(backend.backupList)targets.push({label:backend.label,backend,target:scope});
+    if(LD.state.backend==='github'&&await LD.idb.get('dirHandle'))targets.push({label:'پوشه کپی',backend:LD.backends.folder,target:await LD.scopeFor('folder')});
+    if(LD.state.backend==='folder'&&await LD.cloud.ready())targets.push({label:'GitHub (پشتیبان ابری)',backend:LD.backends.github,target:await LD.scopeFor('github')});
+    const fetchRemote=async t=>{
+      remotes.replaceChildren(h('p.muted','در حال خواندن فهرست…'));
+      try{
+        const files=await LD.backups.remoteList(t.backend,t.target);
+        remotes.replaceChildren(h('h4',t.label+' — '+LD.fmt(files.length)+' نسخه'));
+        for(const f of files.sort((a,b)=>b.name.localeCompare(a.name))){
+          const get=()=>LD.backups.remoteRead(t.backend,f.name,t.target);
+          remotes.append(h('div.set-grid',h('code',{dir:'ltr'},f.name),
+            h('div.btn-row',h('button.btn',{onclick:async()=>{try{LD.downloadFile(f.name,await get(),'application/octet-stream');}catch(e){LD.toast(e.message,'warn');}}},'دانلود'),
+              h('button.btn',{onclick:async()=>{try{await verify(await get());}catch(e){LD.toast(e.message,'warn');}}},'بررسی'),
+              h('button.btn.primary',{onclick:async()=>{try{await open(await get());}catch(e){LD.toast(e.message,'warn');}}},'بازیابی'))));
+        }
+      }catch(e){remotes.replaceChildren(h('p.err',e.message));}
+    };
+    if(targets.length)body.append(h('h4','نسخه‌های بیرون دستگاه'),h('div.btn-row',targets.map(t=>h('button.btn',{onclick:()=>fetchRemote(t)},'فهرست '+t.label))),
+      h('button.btn',{onclick:async()=>{try{let failed=0,sent=0;for(const t of targets){const r=await LD.backups.publishCurrent(scope,t.backend,t.target);sent+=r.sent;failed+=r.failed;}status.textContent=LD.fmt(sent)+' نسخه تایید شد؛ '+LD.fmt(failed)+' ناموفق';}catch(e){status.textContent=e.message;}}},'ارسال نسخه‌های در انتظار'),remotes);
+    else body.append(h('p.small.muted','ذخیره فقط روی دستگاه است؛ برای حفاظت در برابر خرابی یا پاک شدن مرورگر، فایل‌های رمزدار را خارج از دستگاه دانلود کنید.'));
+    const m=ui.modal({title:'مرکز پشتیبان‌گیری و تاریخچه نسخه‌ها',body,wide:true});
   }
 
   async function changePassword() {
@@ -257,6 +307,7 @@
         ui.card('پشتیبان‌گیری، خروجی و ورود', h('div.btn-row',
           h('button.btn', { onclick: async () => LD.downloadFile('life-data-backup-' + LD.todayISO() + '.ldb', await LD.crypto.encrypt(LD.state.session, LD.state.data), 'application/octet-stream') }, 'دانلود پشتیبان رمزدار (.ldb)'),
           h('button.btn', { onclick: () => fileIn('.ldb', restoreLDB) }, 'بازیابی از پشتیبان'),
+          h('button.btn.primary', { onclick: () => archiveDialog().catch(e=>LD.toast(e.message,'warn')) }, 'تاریخچه پشتیبان‌ها'),
           h('button.btn', { onclick: recoveryDialog }, 'نسخه‌های محلی و بازیابی'),
           h('button.btn', { onclick: exportCSV }, 'خروجی Excel (CSV) تراکنش‌ها'),
           h('button.btn', { onclick: () => fileIn('.csv,.txt', importCSV) }, 'ورود از CSV بانک'),

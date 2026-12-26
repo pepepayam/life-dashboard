@@ -276,6 +276,9 @@ LD.app = (() => {
     };
     setInterval(checkLock, 30000);
     setInterval(pull, 120000);
+    const backupTick=()=>{if(!locking && document.visibilityState==='visible')LD.backups.tick().catch(e=>console.warn('backup tick',e));};
+    setInterval(backupTick, 600000);
+    backupTick();
     LD.cloud.start();
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (!checkLock()) pull(); } });
     const shared = sessionStorage.getItem('ld.shared');

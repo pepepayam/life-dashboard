@@ -71,6 +71,32 @@ LD.github = (() => {
     }
   }
 
+  async function backupList(target) {
+    if(await LD.scopeFor('github')!==target)throw new Error('مخزن پشتیبان تغییر کرده است');
+    const c=cfg(),t=await token(),info=await call('GET',repositoryPath(c),null,t);
+    if(!info || info.private!==true)throw new Error('مخزن خصوصی تایید نشد');
+    const rows=await call('GET',filePath('backups',c),null,t);
+    if(await LD.scopeFor('github')!==target)throw new Error('مقصد تغییر کرده است');
+    if(rows===null)return [];
+    if(!Array.isArray(rows))throw new Error('پوشه پشتیبان نامعتبر');
+    return rows.filter(x=>x.type==='file' && LD.backups.validName(x.name)).map(x=>({name:x.name,size:x.size}));
+  }
+  async function backupRead(name,target) {
+    if(!LD.backups.validName(name)||await LD.scopeFor('github')!==target)throw new Error('مقصد یا نام پشتیبان نامعتبر');
+    const result=await readVersion('backups/'+name);
+    if(await LD.scopeFor('github')!==target)throw new Error('مقصد تغییر کرده است');
+    return result.text;
+  }
+  async function backupPut(name,text,target) {
+    if(!LD.backups.validName(name)||await LD.scopeFor('github')!==target)throw new Error('مقصد پشتیبان نامعتبر');
+    if(!name.startsWith('life-v3-')||!name.endsWith(await LD.backups.digest(text)+'.ldb'))throw new Error('تمامیت پشتیبان تایید نشد');
+    const path='backups/'+name, observed=await readVersion(path);
+    if(await LD.scopeFor('github')!==target)throw new Error('مقصد تغییر کرده است');
+    if(observed.text===text)return;
+    if(observed.text!==null)throw new Error('بازنویسی پشتیبان مجاز نیست');
+    await write(path,text,observed.version);
+  }
+
   /* اتصال: توکن + نام مخزن را بررسی می‌کند */
   async function connect(tok, repoFull) {
     tok = tok.trim();
@@ -89,7 +115,7 @@ LD.github = (() => {
   }
   async function logout() { await LD.credentials.del('gh.token'); setCfg({ connected: false }); }
 
-  return { read, readVersion, write, connect, logout, cfg, setCfg };
+  return { read, readVersion, write, connect, logout, cfg, setCfg,backupRead,backupPut,backupList };
 })();
 
 LD.backends.github = {
@@ -118,12 +144,10 @@ LD.backends.github = {
       } catch(e) { console.warn('mirror',e); LD.toast('کپی پوشه انجام نشد؛ نسخه اصلی GitHub ذخیره شد','warn'); }
     }
   },
-  async backup(text) {
-    await LD.github.write('backups/life-data-'+LD.todayISO()+'.ldb',text);
-    if (await LD.idb.get('dirHandle')) {
-      try { if (await LD.backends.folder.ensurePermission(false)) await LD.backends.folder.backup(text); } catch(e) { console.warn('mirror backup',e); }
-    }
-  },
+  backupScope:()=>LD.scopeFor('github'),
+  backupRead:(name,target)=>LD.github.backupRead(name,target),
+  backupPut:(name,text,target)=>LD.github.backupPut(name,text,target),
+  backupList:target=>LD.github.backupList(target),
   name: async()=>{const c=LD.github.cfg();return c.owner?c.owner+'/'+c.repo:'';}
 };
 
@@ -174,13 +198,7 @@ LD.cloud=(()=>{
           await LD.github.write(LD.DATA_FILE,text,observed.version);
         }
         await LD.idb.set(key,{text,at:LD.now()});
-        try {
-          const backupKey='lastBackup:'+key;
-          if(await LD.idb.get(backupKey)!==LD.todayISO()) {
-            await LD.github.write('backups/life-data-'+LD.todayISO()+'.ldb',text);
-            await LD.idb.set(backupKey,LD.todayISO());
-          }
-        } catch(e) { LD.toast('پشتیبان ابری روزانه ناموفق بود','warn'); }
+        if(LD.backups)await LD.backups.publishCurrent(st.scope,LD.backends.github,await LD.scopeFor('github')).catch(e=>console.warn('backup',e));
         lastError='';
         if(manual)LD.toast('همگام‌سازی ابری انجام شد');
         return true;
