@@ -7,7 +7,7 @@ function env(shared){
   const c=vm.createContext({LD,Element,window:{LD,addEventListener:(n,f)=>events[n]=f},document:{addEventListener(){},getElementById(){return null;}},navigator:{onLine:true},
     crypto:webcrypto,TextEncoder,TextDecoder,Uint8Array,btoa,atob,Blob,Response,Request,CompressionStream,DecompressionStream,URL,URLSearchParams,setTimeout,clearTimeout,setInterval,
     localStorage:{getItem:k=>ls.get(k)??null,setItem:(k,v)=>ls.set(k,String(v))},console:{warn(){},error(){},log(){}}});
-  for(const f of ['js/util.js','js/jalali.js','js/crypto.js','js/store.js','js/backups.js'])vm.runInContext(read(f),c,{filename:f});
+  for(const f of ['js/util.js','js/jalali.js','js/crypto.js','js/store.js','js/finance.js','js/backups.js'])vm.runInContext(read(f),c,{filename:f});
   LD.idb={get:async k=>m.get(k),set:async(k,v)=>m.set(k,v),del:async k=>m.delete(k),keys:async()=>[...m.keys()],getOrCreate:async(k,v)=>{if(!m.has(k))m.set(k,v);return m.get(k);},compareAndSet:async(k,e,v)=>{if((m.get(k)?.stamp??null)!==e)return false;m.set(k,v);return true;}};
   LD.toast=()=>{};LD.scheduleSave=()=>{};LD.router={refresh(){}};
   return {LD,m,c,events};
@@ -205,4 +205,29 @@ test('OneDrive archive adapter creates only archive directory and new conditiona
   assert.ok((await LD.onedrive.backupList(scope)).some(x=>x.name===r.name));
   await LD.onedrive.backupPut(r.name,r.text,scope);assert.equal(puts,1);
   map.set(r.name,'unrelated');await assert.rejects(LD.onedrive.backupPut(r.name,r.text,scope));
+});
+test('phase integration: financial installment, encrypted checkpoint, backup, restore and reopen',async()=>{
+  const {LD,m}=await setup(),accountId=LD.state.data.accounts[0].id;
+  assert.equal(LD.fin.saveRecord('loans',{id:'qa-loan',title:'Synthetic loan',unitId:'personal',count:2,paidCount:0,installment:100,principal:200,firstDue:'2026-12-01'}),null);
+  const payment={type:'expense',amount:100,date:'2026-12-01',unitId:'personal',accountId,desc:'SYNTHETIC-SECRET-TEST'};
+  assert.equal(LD.fin.payInstallment('qa-loan',0,payment),null);
+  await LD.backups.createManual();
+  const manual=(await LD.backups.list('local')).find(r=>r.kind==='manual');
+  assert.ok(!manual.text.includes(payment.desc));
+  const inspected=await LD.backups.inspect(manual.text);
+  assert.equal(inspected.data.loans[0].paidCount,1);
+  assert.equal(inspected.data.transactions[0].loanId,'qa-loan');
+  assert.equal(LD.fin.pnl({}).net,-100);
+  assert.equal(LD.fin.payInstallment('qa-loan',1,payment),null);
+  await LD.checkpoint();assert.equal(LD.fin.pnl({}).net,-200);
+  await LD.backups.restore(manual.text,'replace');
+  assert.equal(LD.fin.pnl({}).net,-100);
+  assert.equal(LD.state.data.loans[0].paidCount,1);
+  const safety=(await LD.backups.list('local')).find(r=>r.kind==='safety');
+  assert.equal((await LD.backups.inspect(safety.text)).data.loans[0].paidCount,2);
+  const reopened=env(m).LD;
+  await reopened.openReplica({backend:'local',scope:'local',record:await reopened.getReplica('local'),remoteText:null,password:pass});
+  assert.equal(reopened.fin.pnl({}).net,-100);
+  assert.equal(reopened.fin.accountBalance(reopened.state.data.accounts[0]),-100);
+  assert.equal(reopened.state.data.loans[0].paidCount,1);
 });

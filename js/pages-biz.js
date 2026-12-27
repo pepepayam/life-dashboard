@@ -391,7 +391,7 @@
   const toProject = (idea) => LD.pages.projects.edit({ name: idea.title, desc: idea.desc, budget: idea.estCost, expectedReturn: idea.estIncome, unitId: idea.unitId && idea.unitId !== 'personal' ? idea.unitId : 'projects', status: 'planning', ideaId: idea.id, startDate: LD.todayISO(), milestones: [], partners: [] });
   const ideaPage = LD.crud({
     col: 'ideas', title: 'ایده‌ها', single: 'ایده',
-    defaults: () => ({ status: 'raw', impact: 3, effort: 3, urgency: 'mid', domain: sessionStorage.getItem('ld.idom') || LD.state.data.settings.domains[0], unitId: 'personal' }),
+    defaults: () => ({ status: 'raw', impact: 3, effort: 3, urgency: 'mid', domain: LD.viewState.get('ld.idom') || LD.state.data.settings.domains[0], unitId: 'personal' }),
     fields: () => [
       { k: 'title', label: 'عنوان ایده', required: true },
       { k: 'desc', label: 'شرح', type: 'textarea', rows: 4 },
@@ -459,11 +459,11 @@
   }
 
   ideaPage.render = (el) => {
-    const view = sessionStorage.getItem('ld.iview') || 'kanban', dom = sessionStorage.getItem('ld.idom') || '';
-    const q = sessionStorage.getItem('ld.iq') || '';
+    const view = sessionStorage.getItem('ld.iview') || 'kanban', dom = LD.viewState.get('ld.idom') || '';
+    const q = LD.viewState.get('ld.iq') || '';
     const domains = LD.state.data.settings.domains;
     let ideas = LD.db.list('ideas').filter((x) => (!dom || x.domain === dom) && (!q || LD.normalize(x.title + ' ' + (x.desc || '') + ' ' + (x.tags || []).join(' ')).includes(LD.normalize(q))));
-    const setS = (k, v) => { sessionStorage.setItem(k, v); LD.router.refresh(); };
+    const setS = (k, v) => { if(k==='ld.idom'||k==='ld.iq')LD.viewState.set(k,v);else sessionStorage.setItem(k, v); LD.router.refresh(); };
     const search = h('input.search', { type: 'search', placeholder: 'جستجو در ایده‌ها…', value: q });
     search.addEventListener('change', () => setS('ld.iq', search.value));
     el.append(h('div.toolbar', h('div.seg', [['kanban', 'بُرد'], ['matrix', 'ماتریس اثر/سختی'], ['list', 'فهرست']].map(([k, l]) => h('button' + (view === k ? '.on' : ''), { onclick: () => setS('ld.iview', k) }, l))),

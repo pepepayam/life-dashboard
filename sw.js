@@ -1,7 +1,7 @@
 /* Service Worker: فقط فایل‌های ثابت خود برنامه؛ هیچ داده یا URL پارامتردار ذخیره نمی‌شود. */
 const scope = self.registration.scope;
 const PREFIX = 'lifedashboard-' + new URL(scope).pathname + '-';
-const CACHE = PREFIX + 'ui-v5';
+const CACHE = PREFIX + 'qa-v6';
 const FILES = ['./', './index.html', './styles.css', './manifest.webmanifest', './icon.svg', './apple-touch-icon.png', './icon-192.png', './icon-512.png', './icon-maskable.png', './js/app.js', './js/backups.js', './js/charts.js', './js/credentials.js', './js/crypto.js', './js/finance.js', './js/github.js', './js/jalali.js', './js/onedrive.js', './js/pages-biz.js', './js/pages-core.js', './js/reports.js', './js/settings.js', './js/sms.js', './js/store.js', './js/ui.js', './js/util.js', './js/voice.js'];
 const assets = new Set(FILES.map(path => new URL(path, scope).href));
 const shell = new URL('./index.html', scope).href;
@@ -13,14 +13,14 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (req.method !== 'GET' || url.origin !== self.location.origin || req.headers.has('Authorization')) return;
   const isShell = url.pathname === new URL(scope).pathname || url.pathname === new URL(shell).pathname;
   // OAuth و اشتراک پیامک: از شبکه بگیر، ولی پاسخ و URL را در Cache Storage ننویس.
   if (url.search) {
     if (req.mode === 'navigate' && isShell) e.respondWith(fetch(req, {cache: 'no-store'}).catch(async () => (await caches.open(CACHE)).match(shell)));
     return;
   }
-  if (!assets.has(url.href) || req.headers.has('Authorization')) return;
+  if (!assets.has(url.href)) return;
   // همه فایل‌های نسخه نصب‌شده از یک کش ثابت؛ به‌روزرسانی فقط از نصب SW جدید.
   e.respondWith(caches.open(CACHE).then(async c => (await c.match(req)) || fetch(req)));
 });

@@ -25,6 +25,7 @@ LD.voice = (() => {
 
   /* دکمه میکروفون کنار فیلد */
   function micButton(input) {
+    if(LD.app?.trial?.())return null;
     if (!supported) return null;
     const btn = h('button.mic', { type: 'button', title: 'تایپ صوتی', 'aria-label': 'تایپ صوتی' }, LD.ui.icon('mic', 18));
     let rec = null;
@@ -190,6 +191,7 @@ LD.voice = (() => {
 
   /* پنجره ثبت صوتی هوشمند */
   function quickVoice() {
+    if(LD.app?.trial?.()){LD.toast('ورودی صوتی در نسخه آزمایشی ایزوله غیرفعال است','warn');return;}
     const live = h('div.voice-live', supported ? 'روی میکروفون بزنید و جمله را بگویید…' : 'مرورگر شما تشخیص گفتار ندارد؛ می‌توانید از تایپ صوتی کیبورد گوشی استفاده کنید.');
     const ta = h('textarea', { rows: 3, placeholder: 'مثال: پرداخت دویست و پنجاه هزار تومان خرید شیر برای کافه از کارت ملت' });
     const big = h('button.mic-big', { type: 'button', 'aria-label': 'شروع ضبط' }, LD.ui.icon('mic', 40));

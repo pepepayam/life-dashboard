@@ -162,8 +162,8 @@ LD.pages = LD.router.pages;
   ];
   const txPage = LD.crud({ col: 'transactions', title: 'تراکنش‌ها', single: 'تراکنش', fields: txFields, defaults: () => ({ type: 'expense', date: LD.todayISO(), unitId: LD.unit() === 'all' ? 'personal' : LD.unit() }) });
   txPage.render = (el) => {
-    const st = JSON.parse(sessionStorage.getItem('ld.txf') || '{"period":"month","type":"","q":""}');
-    const save = () => sessionStorage.setItem('ld.txf', JSON.stringify(st));
+    const st = JSON.parse(LD.viewState.get('ld.txf') || '{"period":"month","type":"","q":""}');
+    const save = () => LD.viewState.set('ld.txf', JSON.stringify(st));
     const listBox = h('div');
     let currentPage=0; const pageSize=50;
     const q = h('input.search', { type: 'search', placeholder: 'جستجو در شرح و برچسب…', 'aria-label':'جستجوی تراکنش', value: st.q });

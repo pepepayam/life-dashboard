@@ -282,10 +282,10 @@
   LD.pages.reports = {
     title: 'گزارش‌ها و تحلیل‌ها',
     render(el, params) {
-      const requested=params[0] || sessionStorage.getItem('ld.rep') || 'pnl';
+      const requested=params[0] || LD.viewState.get('ld.rep') || 'pnl';
       const id=Object.hasOwn(REPORTS,requested)||requested==='custom'||requested.startsWith('s:')&&LD.db.get('reports',requested.slice(2))?requested:'pnl';
-      sessionStorage.setItem('ld.rep', id);
-      const st = JSON.parse(sessionStorage.getItem('ld.repst') || '{"period":"month"}');
+      LD.viewState.set('ld.rep', id);
+      const st = JSON.parse(LD.viewState.get('ld.repst') || '{"period":"month"}');
       const saved = LD.db.list('reports');
       const nav = h('div.rep-nav',
         Object.entries(REPORTS).map(([k, r]) => h('a.rep-link' + (k === id ? '.on' : ''), { href: '#/reports/' + k }, h('b', r.title), h('span', r.desc))),
@@ -300,10 +300,10 @@
 
       if (id === 'custom' || id.startsWith('s:')) {
         const sv = id.startsWith('s:') ? LD.db.get('reports', id.slice(2)) : null;
-        const cfg = sv ? Object.assign({}, sv.config) : JSON.parse(sessionStorage.getItem('ld.custom') || '{"group":"category","measure":"sum","chart":"hbar","period":"year","unit":"all"}');
+        const cfg = sv ? Object.assign({}, sv.config) : JSON.parse(LD.viewState.get('ld.custom') || '{"group":"category","measure":"sum","chart":"hbar","period":"year","unit":"all"}');
         const bBox = h('div.no-print');
         const draw = (rebuild) => {
-          sessionStorage.setItem('ld.custom', JSON.stringify(cfg));
+          LD.viewState.set('ld.custom', JSON.stringify(cfg));
           if (rebuild !== false) { bBox.innerHTML = ''; builder(bBox, cfg, draw); }
           paper.innerHTML = '';
           paper.append(h('h2', cfg.title && cfg.custom ? cfg.title : (sv ? sv.name : 'گزارش سفارشی')));
@@ -317,7 +317,7 @@
         return;
       }
       const R = REPORTS[id] || REPORTS.pnl;
-      const save = () => sessionStorage.setItem('ld.repst', JSON.stringify(st));
+      const save = () => LD.viewState.set('ld.repst', JSON.stringify(st));
       const draw = () => {
         let from,to;
         try { [from,to]=R.period&&st.period==='custom'?validateRange(st.from,st.to):LD.periodRange(st.period); }

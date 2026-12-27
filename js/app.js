@@ -2,6 +2,7 @@
 'use strict';
 LD.app = (() => {
   const h = LD.h, ui = LD.ui;
+  const trial = () => document.body?.dataset.trial === 'local';
 
   function setTheme(t) {
     localStorage.setItem('ld.theme', t);
@@ -19,10 +20,11 @@ LD.app = (() => {
     document.getElementById('app').hidden = true;
     const g = document.getElementById('gate');
     g.hidden = false; g.innerHTML = '';
-    g.append(h('div.gate-box', h('div.brand.big', h('span.logo', '◐'), h('b', 'داشبورد زندگی')), content, installBtn()));
+    g.append(h('div.gate-box', trial() ? h('p.hint-box','نسخه آزمایشی محلی — فقط داده ساختگی؛ اتصال ابری مجاز نیست.') : null, h('div.brand.big', h('span.logo', '◐'), h('b', 'داشبورد زندگی')), content, installBtn()));
   };
 
   function welcome() {
+    if(trial())return gate(h('div',h('p','برای آزمایش، داشبورد محلی با رمز ساختگی بسازید. اتصال به داده واقعی در این نسخه غیرفعال است.'),h('button.opt',{onclick:()=>{localStorage.setItem('ld.backend','local');unlock(true);}},h('b','فقط همین دستگاه'))));
     const fsOk = LD.backends.folder.supported();
     const desktop = fsOk && location.protocol === 'file:';
     const ghOpt = h('button.opt', { onclick: () => githubSetup() }, h('b', '🔄 GitHub — همگام بین کامپیوترها و گوشی' + (desktop ? '' : ' (پیشنهادی)')), h('span', 'فایل رمزگذاری‌شده در یک مخزن خصوصی GitHub نگه داشته می‌شود؛ روی کامپیوتر یک نسخه هم در پوشه OneDrive نوشته می‌شود.'));
@@ -95,7 +97,7 @@ LD.app = (() => {
   }
 
   async function unlock(interactiveFirst, importText = null) {
-    const backend = importText === null ? localStorage.getItem('ld.backend') : 'local';
+    const backend = trial() ? 'local' : importText === null ? localStorage.getItem('ld.backend') : 'local';
     if (!backend || !LD.backends[backend]) return welcome();
     const be = LD.backends[backend];
     const name = await be.name().catch(() => '');
@@ -122,7 +124,7 @@ LD.app = (() => {
             loaded=false; return false;
           }
         }
-        if(!record && remoteText===null) {
+        if(!trial() && !record && remoteText===null) {
           const from=localStorage.getItem('ld.transfer');
           if(from && from!==scope)transfer=await LD.getReplica(from);
         }
@@ -230,7 +232,7 @@ LD.app = (() => {
       if(sync.disabled)return; sync.disabled=true; try{await LD.syncNow(); LD.router.refresh();}catch(e){LD.toast(e.message,'warn');}finally{sync.disabled=false;}
     }},ui.icon('sync'));
     top.append(h('button.icon-btn.menu-btn', {'data-menu-toggle':'true','aria-controls':'nav','aria-expanded':'false','aria-label':'منو',onclick:openMenu},ui.icon('menu')),
-      h('h1#page-title',''), h('span.spacer'),
+      h('h1#page-title',''), trial()?h('span.badge.warn','آزمایشی'):null,h('span.spacer'),
       h('button.save-indicator',{title:'وضعیت ذخیره و همگام‌سازی؛ باز کردن تنظیمات',onclick:()=>LD.router.go('settings')},h('span#save-status',{'data-s':'pending',role:'status','aria-live':'polite'},'در حال بررسی…')),
       h('button.icon-btn.top-voice',{title:'ثبت صوتی','aria-label':'ثبت صوتی',onclick:()=>LD.voice.quickVoice()},ui.icon('mic')),
       sync,h('button.icon-btn',{title:'قفل','aria-label':'قفل',onclick:lock},ui.icon('lock')));
@@ -273,6 +275,7 @@ LD.app = (() => {
     }catch(e){locking=false;LD.toast('ذخیره محلی تایید نشد؛ قبل از قفل، پشتیبان رمزدار بگیرید','warn');}
   }
   async function switchStorage() {
+    if(trial()){LD.toast('در نسخه آزمایشی فقط محل محلی مجاز است','warn');return;}
     if(!(await ui.confirm('نسخه مبدا محفوظ می‌ماند. اگر محل جدید خالی باشد، می‌توانید یک کپی به آن منتقل کنید. ادامه؟','ادامه',false)))return;
     try {
       await LD.checkpoint();
@@ -304,23 +307,25 @@ LD.app = (() => {
     const backupTick=()=>{if(!locking && document.visibilityState==='visible')LD.backups.tick().catch(e=>console.warn('backup tick',e));};
     setInterval(backupTick, 600000);
     backupTick();
-    LD.cloud.start();
+    if(!trial())LD.cloud.start();
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (!checkLock()) pull(); } });
-    const shared = sessionStorage.getItem('ld.shared');
-    if (shared) { sessionStorage.removeItem('ld.shared'); setTimeout(() => LD.sms.fromText(shared), 300); }
+    const shared = LD.viewState.take('ld.shared');
+    if (shared) { setTimeout(() => LD.sms.fromText(shared), 300); }
     const overdue = LD.fin.upcoming(3).filter((x) => x.overdue || x.date === LD.todayISO());
     if (overdue.length) LD.toast('📌 ' + LD.faNum(overdue.length) + ' سررسید امروز یا معوق دارید');
   }
 
   async function boot() {
+    LD.viewState.migrate();
     setTheme(localStorage.getItem('ld.theme') || 'auto');
     /* پیامکی که از برنامه پیامک «اشتراک‌گذاری» شده (share_target در manifest) */
     const q = new URLSearchParams(location.search);
     if (q.has('text') || q.has('title')) {
-      sessionStorage.setItem('ld.shared', [q.get('title'), q.get('text')].filter(Boolean).join('\n'));
+      LD.viewState.set('ld.shared', [q.get('title'), q.get('text')].filter(Boolean).join('\n'));
       history.replaceState(null, '', location.pathname + location.hash);
     }
-    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && window.isSecureContext && ['http:','https:'].includes(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+    if(trial()) { if (!window.crypto || !crypto.subtle) return gate(h('p.err','مرورگر رمزنگاری امن ندارد')); if(localStorage.getItem('ld.backend')==='local')unlock(false);else welcome(); return; }
     const previousBackend=localStorage.getItem('ld.backend');
     if(previousBackend && LD.backends[previousBackend]) {
       try { await LD.bindLegacy(await LD.scopeFor(previousBackend)); } catch(e) { LD.toast('نسخه قدیمی در بازیابی حفظ شده است','warn'); }
@@ -332,6 +337,6 @@ LD.app = (() => {
     unlock(false);
   }
 
-  return { boot, setTheme, lock, switchStorage, pull, installBtn, quickAdd, closeMenu };
+  return { boot, setTheme, lock, switchStorage, pull, installBtn, quickAdd, closeMenu, trial };
 })();
 document.addEventListener('DOMContentLoaded', LD.app.boot);

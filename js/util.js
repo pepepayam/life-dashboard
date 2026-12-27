@@ -75,6 +75,28 @@ LD.h = (sel, attrs, ...kids) => {
   return el;
 };
 
+/* Sensitive transient view state is kept only in memory, never persisted in browser storage.
+   Older unsaved drafts are consumed once, then removed from plaintext sessionStorage. */
+LD.viewState = (() => {
+  const values = new Map();
+  const keys = ['ld.txf','ld.custom','ld.idom','ld.iq','ld.rep','ld.repst','ld.shared'];
+  function migrate() {
+    for (const key of keys) {
+      try {
+        const old=sessionStorage.getItem(key);
+        if(old!==null && !values.has(key))values.set(key,old);
+        sessionStorage.removeItem(key);
+      } catch (_) { /* browser storage unavailable */ }
+    }
+  }
+  return {
+    migrate,
+    get(key){ if(!values.has(key))migrate(); return values.get(key)??null; },
+    set(key,value){values.set(key,String(value));},
+    take(key){const value=this.get(key);values.delete(key);return value;},
+  };
+})();
+
 LD.debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 LD.groupBy = (arr, fn) => arr.reduce((m, x) => { const k = fn(x); (m[k] = m[k] || []).push(x); return m; }, Object.create(null));
 LD.sum = (arr, fn = (x) => x) => arr.reduce((s, x) => s + (Number(fn(x)) || 0), 0);

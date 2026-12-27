@@ -272,7 +272,7 @@
   LD.pages.settings = {
     title: 'تنظیمات',
     async render(el) {
-      const s = LD.state.data.settings, od = LD.onedrive.cfg();
+      const s = LD.state.data.settings, trial=LD.app.trial(), od = trial?{}:LD.onedrive.cfg();
       const beName = await LD.backend().name();
       const mirrorName = LD.state.backend === 'github' ? await LD.backends.folder.name() : '';
       const fileIn = (accept, fn) => { const i = h('input', { type: 'file', accept, style: { display: 'none' }, onchange: (e) => e.target.files[0] && fn(e.target.files[0]) }); document.body.append(i); i.click(); setTimeout(() => i.remove(), 60000); };
@@ -286,15 +286,15 @@
             LD.state.backend === 'github' && LD.backends.folder.supported() ? h('button.btn', { onclick: async () => { try { await LD.backends.folder.pick(); if(await LD.save(true)) LD.toast('همگام‌سازی اصلی انجام شد؛ وضعیت کپی پوشه را بررسی کنید'); LD.router.refresh(); } catch (e) { if (e.name !== 'AbortError') LD.toast(e.message, 'warn'); } } }, ui.icon('folder', 16), mirrorName ? ' تغییر پوشه کپی' : ' کپی در پوشه OneDrive') : null,
             LD.state.backend === 'github' ? h('button.btn', { onclick: async () => { if (await ui.confirm('توکن GitHub از این دستگاه حذف و برنامه قفل شود؟', 'قطع اتصال')) { try { await LD.checkpoint(); await LD.github.logout(); localStorage.removeItem('ld.backend'); location.reload(); } catch(e) { LD.toast('ذخیره محلی تایید نشد؛ خروج متوقف شد','warn'); } } } }, 'قطع اتصال GitHub') : null,
             h('button.btn', { onclick: async () => { if(await LD.syncNow())LD.toast('همگام شد'); LD.router.refresh(); } }, ui.icon('sync', 16), ' همگام‌سازی اکنون'),
-            h('button.btn', { onclick: () => LD.app.switchStorage() }, 'تغییر محل ذخیره'),
+            trial?null:h('button.btn', { onclick: () => LD.app.switchStorage() }, 'تغییر محل ذخیره'),
             h('button.btn', { onclick: () => LD.app.lock() }, ui.icon('lock', 16), ' قفل کردن'),
             LD.app.installBtn()))),
         LD.state.backend === 'folder' ? await cloudCard() : null,
-        LD.state.backend !== 'github' && LD.state.backend !== 'folder' ? ui.card('همگام‌سازی با GitHub (پیشنهادی برای گوشی)', h('div.set-grid',
+        !trial && LD.state.backend !== 'github' && LD.state.backend !== 'folder' ? ui.card('همگام‌سازی با GitHub (پیشنهادی برای گوشی)', h('div.set-grid',
           h('p.small', 'داده رمزگذاری‌شده در یک مخزن خصوصی GitHub نگه داشته می‌شود تا روی همه کامپیوترها و گوشی در دسترس باشد.'),
           h('div.btn-row', h('button.btn.primary', { onclick: async () => { await LD.app.switchStorage(); } }, 'انتقال به GitHub')),
           h('p.muted.small', 'بعد از کلیک، برنامه قفل می‌شود؛ گزینه GitHub را بزنید. داده فعلی (از کش این دستگاه) در مخزن نوشته می‌شود.'))) : null,
-        ui.card('اتصال OneDrive برای گوشی (اختیاری)', h('div.set-grid',
+        trial?null:ui.card('اتصال OneDrive برای گوشی (اختیاری)', h('div.set-grid',
           h('p.small', 'روی کامپیوتر، پوشه OneDrive را انتخاب کنید تا خود OneDrive همگام کند. روی گوشی، این صفحه باید از یک آدرس https (مثل GitHub Pages) باز شود و با حساب مایکروسافت وارد شوید. راهنمای ساخت Client ID در فایل README-fa.md است.'),
           h('label.field', h('span.lbl', 'Client ID برنامه Azure'), clientIn),
           h('p.small.muted', 'Redirect URI که باید در Azure ثبت کنید: ', h('code', { dir: 'ltr' }, LD.onedrive.redirectUri())),
