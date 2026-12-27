@@ -7,6 +7,12 @@
   const rooms = () => LD.state.data.settings.coldRooms || [];
 
   /* ================= سردخانه ================= */
+  const feeBreakdown=f=>'کرایه دوره: '+LD.money(f.periodFee)+' تومان؛ '+LD.faNum(f.dailyDays)+' روز اضافه: '+LD.money(f.dailyFee)+' تومان؛ جمع: '+LD.money(f.fee)+' تومان';
+  const feeCell=l=>{
+    const f=F.lotFee(l);
+    if(l.stockOnly||f.invalid)return 'نیازمند تطبیق';
+    return l.billing==='seasonal'?h('div',h('b',LD.money(f.fee)),h('div.small.muted',feeBreakdown(f))):LD.money(f.fee);
+  };
   const lotPage = LD.crud({
     col: 'csLots', title: 'محموله', single: 'محموله (ورود به سردخانه)',
     defaults: () => ({ inDate: LD.todayISO(), basis: 'kg', billing: 'monthly', rate: LD.state.data.settings.csDefaultRate || '' }),
@@ -21,15 +27,25 @@
       { k: 'weightKg', label: 'وزن (کیلوگرم)', type: 'number', half: true },
       { k: 'inDate', label: 'تاریخ ورود', type: 'date', required: true, half: true },
       { k: 'outDate', label: 'تاریخ خروج', type: 'date', half: true },
-      { k: 'basis', label: 'مبنای کرایه', type: 'select', options: [['kg', 'هر کیلوگرم در ماه'], ['carton', 'هر کارتن در ماه'], ['fixed', 'مبلغ ثابت ماهانه']], half: true },
-      { k: 'rate', label: 'نرخ (تومان)', type: 'money', required: true, half: true },
-      { k: 'billing', label: 'محاسبه ماه ناقص', type: 'select', options: [['monthly', 'ماه ناقص = یک ماه کامل'], ['daily', 'روزشمار']], half: true },
+      { k: 'billing', label: 'روش محاسبه کرایه', type: 'select', required: true, options: [['monthly', 'ماهانه (ماه ناقص = یک ماه کامل)'], ['daily', 'روزشمار بر مبنای نرخ ماهانه'], ['seasonal', 'دوره‌ای (۱ مهر تا آخر اسفند)، سپس روزانه']], half: true },
+      { k: 'basis', label: 'مبنای کرایه', type: 'select', required: true, options: [['kg', 'هر کیلوگرم'], ['carton', 'هر کارتن'], ['fixed', 'مبلغ ثابت کل محموله']], half: true },
+      { k: 'rate', label: 'نرخ ماهانه (تومان)', type: 'money', required: true, half: true, show: v=>v.billing!=='seasonal' },
+      { k: 'seasonRate', label: 'نرخ کامل دوره (تومان به ازای مبنا)', type: 'money', required: true, half: true, show: v=>v.billing==='seasonal' },
+      { k: 'seasonDailyRate', label: 'نرخ هر روز از اول فروردین (تومان به ازای مبنا)', type: 'money', required: true, half: true, show: v=>v.billing==='seasonal' },
       { k: 'note', label: 'یادداشت' },
     ],
     extra: (v) => {
       const out = h('p.hint-box');
-      const upd = () => { const f = F.lotFee(v); out.textContent = v.stockOnly ? 'این رکورد صرفاً موجودی آماری است؛ کرایه از روی گزارش خلاصه قابل محاسبه نیست.' : v.inDate ? `مدت: ${LD.faNum(f.days)} روز — کرایه تا ${v.outDate ? 'خروج' : 'امروز'}: ${LD.money(f.fee)} تومان` : ''; };
-      upd(); setTimeout(() => out.closest('.modal')?.addEventListener('input', upd), 0); setTimeout(() => out.closest('.modal')?.addEventListener('click', () => setTimeout(upd, 50)), 0);
+      const upd = () => {
+        if(v.stockOnly){out.textContent='این رکورد صرفاً موجودی آماری است؛ کرایه از روی گزارش خلاصه قابل محاسبه نیست.';return;}
+        const f=F.lotFee(v);
+        if(v.billing==='seasonal'){
+          const bounds=F.seasonBounds(v.inDate);
+          const period=bounds?'دوره: '+J.fmt(bounds.start)+' تا '+J.fmt(bounds.end)+'؛ روزشمار از '+J.fmt(bounds.dailyStart)+' — ':'';
+          out.textContent=period+'نرخ کل دوره حتی برای ورود دیرتر یا خروج زودتر محاسبه می‌شود. '+(f.invalid?'نرخ‌ها، تاریخ و مقدار را کامل و معتبر وارد کنید.':feeBreakdown(f));
+        }else out.textContent=v.inDate?`مدت: ${LD.faNum(f.days)} روز — کرایه تا ${v.outDate ? 'خروج' : 'امروز'}: ${LD.money(f.fee)} تومان`:'';
+      };
+      upd(); setTimeout(()=>{const modal=out.closest('.modal');modal?.addEventListener('input',upd);modal?.addEventListener('change',upd);modal?.addEventListener('click',()=>setTimeout(upd,50));},0);
       return out;
     },
   });
@@ -69,8 +85,9 @@
           { label: 'ورود', get: (l) => J.fmt(l.inDate) }, { label: 'خروج', get: (l) => l.outDate ? J.fmt(l.outDate) : 'در انبار' },
           { label: 'مقدار', get: (l) => [l.cartons ? LD.fmt(l.cartons) + ' کارتن' : '', l.weightKg ? LD.fmt(l.weightKg) + ' کیلو' : ''].filter(Boolean).join(' / ') },
           { label: 'روز', num: true, get: (l) => LD.fmt(F.lotFee(l).days) },
-          { label: 'کرایه', num: true, get: (l) => l.stockOnly ? 'نیازمند تطبیق' : LD.money(F.lotFee(l).fee) },
+          { label: 'کرایه', num: true, get: feeCell },
         ] }),
+        s.lots.some(l=>F.lotFee(l).invalid) ? h('p.warn','کرایه بعضی قراردادهای دوره‌ای نامعتبر است و در جمع منظور نشده؛ پیش از دریافت وجه تطبیق دهید.') : null,
         s.lots.some(l=>l.importKey) ? h('p.warn','کرایه محموله‌های آماری در جمع نیست؛ سوابق واردشده نیازمند تطبیق دستی با قرارداد واقعی هستند.') : null,
         h('h4', 'پرداخت‌ها'),
         ui.table({ rows: s.pays, empty: 'پرداختی ثبت نشده', cols: [{ label: 'تاریخ', get: (x) => J.fmt(x.date) }, { label: 'شرح', get: (x) => x.desc || '—' }, { label: 'مبلغ', num: true, get: (x) => LD.money(x.amount) }] }),
@@ -78,7 +95,7 @@
       const m = ui.modal({ title: 'صورت‌حساب ' + p.name, body, wide: true, actions: [
         h('button.btn', { onclick: () => LD.printNode(body, 'صورت‌حساب سردخانه — ' + p.name) }, ui.icon('print', 16), ' چاپ / PDF'),
         h('span.spacer'),
-        h('button.btn.primary', { onclick: () => { m.close(); receivePayment(personId, s.balance > 0 ? s.balance : ''); } }, 'ثبت دریافت وجه'),
+        h('button.btn.primary', { disabled:s.lots.some(l=>F.lotFee(l).invalid), onclick: () => { m.close(); receivePayment(personId, s.balance > 0 ? s.balance : ''); } }, 'ثبت دریافت وجه'),
       ] });
     },
     render(el) {
@@ -93,6 +110,7 @@
           h('button.btn', { onclick: () => roomSettings() }, 'اتاق‌ها و نرخ پیش‌فرض'),
           h('button.btn', { onclick: () => LD.pages.people.edit({ role: 'customer' }) }, '+ مشتری'),
           h('button.btn.primary', { onclick: () => lotPage.edit() }, ui.icon('plus', 16), ' ورود محموله')),
+        lots.some(l=>F.lotFee(l).invalid)?h('p.warn','کرایه برخی محموله‌های دوره‌ای نیازمند تطبیق است و در مطالبات منظور نشده.'):null,
         h('div.kpis.sm',
           ui.kpi('محموله‌های در انبار', LD.fmt(active.length)),
           ui.kpi('وزن موجود', LD.fmt(LD.sum(active, (l) => l.weightKg) / 1000, 1) + ' تن'),
@@ -135,7 +153,7 @@
     { label: 'مقدار', get: (l) => [l.cartons ? LD.fmt(l.cartons) + ' کارتن' : '', l.weightKg ? LD.fmt(l.weightKg) + ' kg' : ''].filter(Boolean).join(' / ') || '—' },
     { label: 'ورود', get: (l) => J.fmt(l.inDate) },
     { label: 'روز', num: true, get: (l) => LD.fmt(F.lotFee(l).days) },
-    { label: 'کرایه', num: true, get: (l) => l.stockOnly ? 'نیازمند تطبیق' : LD.money(F.lotFee(l).fee) },
+    { label: 'کرایه', num: true, get: feeCell },
     { label: '', get: (l) => l.stockOnly ? ui.badge('صرفاً آماری') : l.outDate ? ui.badge('خارج شد ' + J.fmt(l.outDate)) : h('button.btn.sm', { onclick: (e) => { e.stopPropagation(); exitLot(l); } }, 'خروج') },
   ] });
   /* ورود «گزارش خلاصه وضعیت قراردادها» نرم‌افزار سردخانه (خروجی Excel XML)؛ با هر بار ورود، محموله‌ها هم‌گام می‌شوند */

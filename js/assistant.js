@@ -69,6 +69,7 @@ LD.assistant = (() => {
         result.rows=debt.slice().sort((a,b)=>b.balance-a.balance).slice(0,10).map(x=>({label:cleanText(F.personName(x.personId)),value:x.balance,kind:'money'}));
         result.empty=!d.csLots.length;
         result.source='محموله‌ها، تعرفه ثبت‌شده و دریافت‌های سردخانه';
+        if(d.csLots.some(l=>F.lotFee(l,today).invalid))result.notes.push('کرایه برخی قراردادهای دوره‌ای نامعتبر است و در جمع منظور نشده؛ مطالبات نیازمند تطبیق است.');
         result.notes.push('کرایه محاسبه‌شده تا امروز لزوماً درآمد وصول‌شده یا فاکتور نهایی نیست. محموله صرفاً آماری در مطالبات منظور نمی‌شود. حداکثر ۱۰ مشتری نمایش داده می‌شود.');break;
       }
       case 'cafe': {

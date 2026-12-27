@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v8-search');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v9-seasonal');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -148,6 +148,30 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.getByRole('button',{name:'پاک کردن',exact:true}).click();
     assert.equal(await search.inputValue(),'');
     console.log(engine+' global offline search, filter, direct record, privacy and mobile widths validated');
+    // Create a seasonal coldstore contract through the existing offline form.
+    const pid=await page.evaluate(()=>LD.db.put('people',{name:'مشتری دوره‌ای ساختگی',role:'customer',code:'999'}));
+    await page.locator('#nav .nav-link[data-nav="coldstore"]').click();
+    await page.getByRole('button',{name:/ورود محموله/}).click();
+    const fld=k=>page.locator('[data-k="'+k+'"]');
+    await fld('personId').locator('select').selectOption(pid);
+    await fld('product').locator('input').fill('سیب آزمایشی');
+    await fld('weightKg').locator('input').fill('۱۰۰');
+    await fld('cartons').locator('input').fill('۱۰');
+    await fld('inDate').locator('input').fill('۱۴۰۴/۱۲/۲۰');
+    await fld('outDate').locator('input').fill('۱۴۰۵/۰۱/۰۳');
+    await fld('billing').locator('select').selectOption('seasonal');
+    await fld('basis').locator('select').selectOption('kg');
+    await fld('seasonRate').locator('input').fill('۸۰۰۰');
+    await fld('seasonDailyRate').locator('input').fill('۵۰');
+    await page.locator('.modal .hint-box').filter({hasText:'۸۱۵,۰۰۰'}).waitFor();
+    await page.getByRole('button',{name:'ذخیره',exact:true}).click();
+    await page.locator('.modal-back').waitFor({state:'detached'});
+    assert.equal(await page.evaluate(()=>LD.fin.lotFee(LD.db.list('csLots')[0],'2026-12-26').fee),815000);
+    await page.getByRole('button',{name:'همه محموله‌ها',exact:true}).click();
+    await page.getByText('کرایه دوره: ۸۰۰,۰۰۰ تومان؛ ۳ روز اضافه: ۱۵,۰۰۰ تومان؛ جمع: ۸۱۵,۰۰۰ تومان',{exact:true}).waitFor();
+    await page.evaluate(()=>LD.checkpoint());
+    console.log(engine+' seasonal tariff form, Nowruz split, exact daily fee and offline save validated');
+
 
     assert.equal(errors.length,0,errors.join('\n'));
     console.log(engine+' browser smoke passed (desktop, mobile widths, form, report, offline; synthetic only).');

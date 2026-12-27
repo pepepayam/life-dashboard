@@ -232,3 +232,75 @@ test('invariant: internal transfers conserve total toman balances for many synth
 test('batch validation does not partially mutate even if later collection invalid',()=>{
   const {LD,d,changes}=fixture();assert.throws(()=>LD.db.putMany([['transactions',{id:'one',amount:100}],['bad',{id:'two'}]]));assert.equal(d.transactions.length,0);assert.equal(changes.length,0);
 });
+
+test('seasonal coldstore full rate from Mehr through last Esfand even for short stay',()=>{
+  const {LD,F,lot}=fixture(),J=LD.J;
+  const seasonal=lot({billing:'seasonal',seasonRate:8000,seasonDailyRate:50,inDate:J.toISO(1405,7,1)});
+  for(const asOf of [J.toISO(1405,7,1),J.toISO(1405,9,15),J.toISO(1405,12,J.monthLength(1405,12))]){
+    const f=F.lotFee(seasonal,asOf);
+    assert.equal(f.fee,800000);assert.equal(f.dailyDays,0);assert.equal(f.periodFee,800000);
+  }
+  const mid=F.lotFee({...seasonal,inDate:J.toISO(1405,9,1),outDate:J.toISO(1405,9,1)},J.toISO(1406,1,3));
+  assert.equal(mid.fee,800000);assert.equal(mid.periodDays,1);assert.equal(mid.dailyDays,0);
+  assert.equal(F.lotFee(seasonal,J.toISO(1405,6,31)).fee,0);
+});
+test('seasonal leap and ordinary Esfand boundaries; true daily starts precisely Farvardin 1',()=>{
+  const {LD,F,lot}=fixture(),J=LD.J;
+  for(const [year,last] of [[1403,30],[1404,29]]){
+    const l=lot({billing:'seasonal',seasonRate:8000,seasonDailyRate:50,inDate:J.toISO(year,12,last)});
+    const a=F.lotFee(l,J.toISO(year,12,last)),b=F.lotFee(l,J.toISO(year+1,1,1)),c=F.lotFee(l,J.toISO(year+1,1,3));
+    assert.deepEqual([a.periodDays,a.dailyDays,a.fee],[1,0,800000]);
+    assert.deepEqual([b.periodDays,b.dailyDays,b.fee],[1,1,805000]);
+    assert.deepEqual([c.periodDays,c.dailyDays,c.periodFee,c.dailyFee,c.fee],[1,3,800000,15000,815000]);
+    assert.equal(F.lotFee({...l,outDate:J.toISO(year+1,1,1)},J.toISO(year+1,1,5)).fee,805000);
+  }
+});
+test('spring/summer arrivals are daily only; no automatic second season or duplicate period fee',()=>{
+  const {LD,F,lot}=fixture(),J=LD.J;
+  const l=lot({billing:'seasonal',seasonRate:8000,seasonDailyRate:50,inDate:J.toISO(1405,1,10)});
+  assert.deepEqual([F.lotFee(l,J.toISO(1405,1,10)).periodFee,F.lotFee(l,J.toISO(1405,1,10)).fee],[0,5000]);
+  const end=J.toISO(1405,7,2);
+  assert.equal(F.lotFee(l,end).fee,(LD.daysBetween(l.inDate,end)+1)*5000);
+  const old={...l,inDate:J.toISO(1404,12,29)};
+  const x=F.lotFee(old,end);
+  assert.equal(x.periodFee,800000);assert.equal(x.fee,800000+5000*(LD.daysBetween(J.toISO(1405,1,1),end)+1));
+});
+test('seasonal supports carton and fixed and excludes stock-only lots; no silent missing rate',()=>{
+  const {LD,F,lot,d}=fixture(),J=LD.J;
+  const l=lot({billing:'seasonal',seasonRate:8000,seasonDailyRate:50,inDate:J.toISO(1404,12,29)}),asOf=J.toISO(1405,1,3);
+  assert.equal(F.lotFee({...l,basis:'carton'},asOf).fee,81500);
+  assert.equal(F.lotFee({...l,basis:'fixed'},asOf).fee,8150);
+  assert.equal(F.lotFee({...l,stockOnly:true,seasonRate:undefined},asOf).fee,0);
+  for(const patch of [{seasonRate:''},{seasonDailyRate:undefined},{seasonDailyRate:-1},{seasonRate:Infinity},{seasonRate:Number.MAX_SAFE_INTEGER},{basis:'bad'},{weightKg:0}]){
+    assert.ok(F.validate('csLots',{...l,...patch}),JSON.stringify(patch));
+    assert.equal(F.lotFee({...l,...patch},asOf).invalid,true);
+  }
+  assert.equal(F.validate('csLots',{...l,seasonDailyRate:0,seasonRate:0}),null);
+  d.csLots=[{...l,seasonDailyRate:undefined}];assert.ok(F.audit().some(s=>s.includes('دوره‌ای')));
+});
+test('seasonal partial exit charges daily only on retained quantities and preserves the original season fee',()=>{
+  const {LD,F,lot,d,changes}=fixture(),J=LD.J;
+  LD.todayISO=()=>J.toISO(1405,1,3);
+  const l=lot({billing:'seasonal',seasonRate:8000,seasonDailyRate:50,inDate:J.toISO(1404,12,20)});
+  d.csLots=[l];
+  assert.equal(F.exitLot('lot',{outDate:J.toISO(1405,1,1),cartons:4,weightKg:40}),null);
+  assert.equal(changes.length,1);
+  const fees=d.csLots.map(x=>F.lotFee(x));
+  assert.equal(fees.reduce((a,x)=>a+x.periodFee,0),800000);
+  assert.equal(fees.reduce((a,x)=>a+x.dailyFee,0),40*50+60*50*3);
+  assert.equal(F.customerStatement('p').fees,811000);
+  d.transactions=[{id:'payment',personId:'p',unitId:'coldstore',date:LD.todayISO(),type:'income',amount:10000}];
+  assert.equal(F.customerStatement('p').balance,801000);
+});
+test('seasonal form exposes new fields only for seasonal, old contracts unchanged',()=>{
+  const {LD,F,lot,forms,d}=fixture();
+  d.csLots=[lot()];
+  const original=F.lotFee(d.csLots[0]).fee;
+  LD.pages.coldstore.edit(d.csLots[0]);const form=forms.at(-1);
+  const billing=form.fields.find(f=>f.k==='billing');
+  assert.ok(billing.options.some(x=>x[0]==='seasonal'));
+  for(const key of ['seasonRate','seasonDailyRate']){
+    const f=form.fields.find(x=>x.k===key);assert.equal(f.required,true);assert.equal(f.show({billing:'monthly'}),false);assert.equal(f.show({billing:'seasonal'}),true);
+  }
+  assert.equal(F.lotFee(d.csLots[0]).fee,original);assert.equal(d.csLots[0].billing,'monthly');
+});

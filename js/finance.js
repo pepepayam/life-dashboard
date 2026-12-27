@@ -45,7 +45,11 @@ LD.fin = {
     }
     if (col === 'assets' && (!nn(v.qty) || !nn(v.value) || !nn(v.buyPrice))) return badAmount;
     if (col === 'csLots') {
-      if (!nn(v.weightKg) || !whole(v.cartons) || !nn(v.rate) || !this.validDate(v.inDate) || (v.outDate && (!this.validDate(v.outDate) || v.outDate < v.inDate))) return 'وزن، تعداد، نرخ و تاریخ ورود/خروج را بررسی کنید';
+      if (!nn(v.weightKg) || !whole(v.cartons) || (v.billing !== 'seasonal' && !nn(v.rate)) || !this.validDate(v.inDate) || (v.outDate && (!this.validDate(v.outDate) || v.outDate < v.inDate))) return 'وزن، تعداد، نرخ و تاریخ ورود/خروج را بررسی کنید';
+      if (v.billing === 'seasonal' && !v.stockOnly) {
+        if (!['kg','carton','fixed'].includes(v.basis) || !this.seasonBounds(v.inDate) || !this.validSeasonRates(v)) return 'نرخ کامل دوره و نرخ روزانه بعد از اسفند را جداگانه و معتبر وارد کنید';
+        if (this.seasonalFee(v, v.outDate || (v.inDate>LD.todayISO()?v.inDate:LD.todayISO())).invalid) return 'مبلغ کرایه دوره‌ای خارج از محدوده معتبر است';
+      }
       if (!v.stockOnly && ((v.basis === 'kg' && !pos(v.weightKg)) || (v.basis === 'carton' && !pos(v.cartons)))) return 'مقدار مبنای کرایه باید مثبت باشد';
     }
     if (col === 'cafeSales' && (!this.validDate(v.date) || !whole(v.customers) || ![v.cash,v.card,v.online].every(nn) || !pos(this.saleTotal(v)))) return 'تاریخ، تعداد مشتری و مبالغ غیرمنفی فروش را بررسی کنید';
@@ -98,6 +102,7 @@ LD.fin = {
     }
     for (const a of d.assets) if (!a.sold && a.currency && !this.rate(a.currency)) issues.push('نرخ دارایی «' + a.name + '» ثبت نشده است');
     for (const t of d.transactions) if (this.validate('transactions',t)) issues.push('تراکنش «'+(t.desc||t.id)+'» نیازمند تطبیق است');
+    if (d.csLots.some(l => l.billing==='seasonal' && !l.stockOnly && this.lotFee(l).invalid)) issues.push('کرایه دوره‌ای برخی محموله‌ها نیازمند تطبیق است؛ این کرایه‌ها در جمع منظور نشده‌اند');
     if (d.csLots.some(l => l.importKey)) issues.push('محموله‌های واردشده از گزارش سردخانه نیازمند تطبیق تاریخ و کرایه با قرارداد هستند؛ محموله‌های صرفاً آماری در مطالبات نیستند');
     for (const l of d.loans) if (this.validate('loans', l)) issues.push('وام «' + l.title + '» نیازمند بررسی است');
     for (const l of d.loans) if (l.closed && this.loanInfo(l).left) issues.push('وام «' + l.title + '» بسته شده ولی اقساط باقیمانده دارد؛ بررسی تسویه دستی');
@@ -204,7 +209,41 @@ LD.fin = {
   },
 
   /* ---- سردخانه ---- */
+  // Season belongs to the arrival contract, not the current year.
+  // Mehr through Esfand (inclusive); from next Farvardin 1, true daily rate.
+  // A spring/summer arrival is already outside the season, so only daily applies.
+  seasonBounds(inDate) {
+    if (!this.validDate(inDate)) return null;
+    try {
+      const j=LD.J.toJalali(inDate), year=j.jm>=7?j.jy:j.jy-1;
+      return {year,start:LD.J.toISO(year,7,1),end:LD.J.toISO(year,12,LD.J.monthLength(year,12)),dailyStart:LD.J.toISO(year+1,1,1)};
+    } catch (_) { return null; }
+  },
+  validSeasonRates(lot) {
+    return [lot.seasonRate,lot.seasonDailyRate].every(v=>v!==''&&v!=null&&(typeof v==='number'||typeof v==='string'&&v.trim()!=='')&&this.nonnegative(v));
+  },
+  seasonalFee(lot, asOf=LD.todayISO()) {
+    const bounds=this.seasonBounds(lot.inDate);
+    const empty={days:0,months:0,fee:0,periodDays:0,dailyDays:0,periodFee:0,dailyFee:0};
+    if (lot.stockOnly) return empty;
+    if (!bounds || !this.validDate(asOf) || (lot.outDate && (!this.validDate(lot.outDate)||lot.outDate<lot.inDate)) ||
+        !this.validSeasonRates(lot) || !['kg','carton','fixed'].includes(lot.basis)) return {...empty,invalid:true};
+    const qty=lot.basis==='fixed'?1:Number(lot.basis==='carton'?lot.cartons:lot.weightKg);
+    if (!this.positive(qty) || (lot.basis==='carton'&&!this.whole(qty))) return {...empty,invalid:true};
+    if (lot.inDate>asOf) return empty;
+    const end=lot.outDate&&lot.outDate<asOf?lot.outDate:asOf;
+    const periodEnd=end<bounds.end?end:bounds.end;
+    const periodDays=periodEnd>=lot.inDate?LD.daysBetween(lot.inDate,periodEnd)+1:0;
+    const dayStart=lot.inDate>bounds.dailyStart?lot.inDate:bounds.dailyStart;
+    const dailyDays=end>=dayStart?LD.daysBetween(dayStart,end)+1:0;
+    const base=periodDays?qty*Number(lot.seasonRate):0;
+    const extra=qty*Number(lot.seasonDailyRate)*dailyDays;
+    const fee=Math.round(base+extra), periodFee=Math.round(base);
+    if (!Number.isSafeInteger(fee)) return {...empty,invalid:true};
+    return {days:periodDays+dailyDays,months:0,fee,periodDays,dailyDays,periodFee,dailyFee:fee-periodFee,...bounds};
+  },
   lotFee(lot, asOf = LD.todayISO()) {
+    if (lot.billing==='seasonal') return this.seasonalFee(lot,asOf);
     if (lot.stockOnly || !lot.inDate || lot.inDate > asOf || (lot.outDate && lot.outDate < lot.inDate)) return { days: 0, months: 0, fee: 0 };
     const end = lot.outDate && lot.outDate < asOf ? lot.outDate : asOf;
     const days = Math.max(1, LD.daysBetween(lot.inDate, end) + 1);

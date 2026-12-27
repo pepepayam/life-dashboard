@@ -58,8 +58,8 @@ LD.search = (() => {
           case 'csLots': {
             const p=ref('people',r.personId),code=r.code||p.code;
             title=join(r.product,r.variety,p.name)||'محموله سردخانه';
-            detail=join(code?'کد '+code:'',r.room,dateText(r.inDate),dateText(r.outDate));
-            values=[person(r.personId),...fields(r,['partition','weightKg','cartons','note','rate','inDate','outDate','reportDate','inKg','inCartons','outKg','outCartons']),dateText(r.reportDate)];
+            detail=join(code?'کد '+code:'',r.room,dateText(r.inDate),dateText(r.outDate),r.billing==='seasonal'?'دوره‌ای':null);
+            values=[person(r.personId),...fields(r,['partition','weightKg','cartons','note','rate','seasonRate','seasonDailyRate','inDate','outDate','reportDate','inKg','inCartons','outKg','outCartons']),dateText(r.reportDate)];
             exact=[code,p.code,r.partition];break;
           }
           case 'cafeSales':
