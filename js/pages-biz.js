@@ -7,6 +7,9 @@
   const rooms = () => LD.state.data.settings.coldRooms || [];
 
   /* ================= سردخانه ================= */
+  const appleGrades=[['grade1','سیب درجه ۱'],['grade2','سیب درجه ۲']];
+  const gradeLabel=l=>appleGrades.find(([k])=>k===l.appleGrade)?.[1] || '';
+  const productLabel=l=>[l.product,l.variety,gradeLabel(l)].filter(Boolean).join(' · ');
   const feeBreakdown=f=>'کرایه دوره: '+LD.money(f.periodFee)+' تومان؛ '+LD.faNum(f.dailyDays)+' روز اضافه: '+LD.money(f.dailyFee)+' تومان؛ جمع: '+LD.money(f.fee)+' تومان';
   const feeCell=l=>{
     const f=F.lotFee(l);
@@ -34,9 +37,36 @@
       { k: 'seasonDailyRate', label: 'نرخ هر روز از اول فروردین (تومان به ازای مبنا)', type: 'money', required: true, half: true, show: v=>v.billing==='seasonal' },
       { k: 'note', label: 'یادداشت' },
     ],
-    extra: (v) => {
+    extra: (v, setField) => {
       const out = h('p.hint-box');
+      const status=h('p.small.muted');
+      const controls=h('div.toolbar');
+      const label=h('p.small','تعرفه سالانه سیب (انتخاب صریح برای اعمال نرخ دوره)');
+      const buttons=appleGrades.map(([grade,name])=>h('button.btn.sm',{type:'button',onclick:()=>{
+        const t=F.appleTariff(v,grade);
+        if(!t || !setField('seasonRate',t.rate)) return;
+        v.appleGrade=grade;
+        v.appleTariffYear=t.year;
+        upd();
+      }},name));
+      const manual=h('button.btn.sm',{type:'button',onclick:()=>{v.appleGrade=null;v.appleTariffYear=null;upd();}},'نرخ دستی / حذف درجه');
+      controls.append(...buttons,manual);
+      const presets=h('div',label,controls,status);
+      const updPresets=()=>{
+        const year=F.appleTariffYear(v);
+        presets.hidden=year===null && v.appleTariffYear==null;
+        manual.hidden=v.appleTariffYear==null;
+        for(let i=0;i<buttons.length;i++){
+          const t=F.appleTariff(v,appleGrades[i][0]);
+          buttons[i].disabled=!t;
+          buttons[i].textContent=appleGrades[i][1]+(t?' — '+LD.money(t.rate)+' تومان/کیلو':'');
+        }
+        status.textContent=(F.appleTariff(v,'grade1')?'فصل '+LD.faNum(year)+'؛ با انتخاب درجه، فقط نرخ دوره پر می‌شود.':'تعرفه این فصل تعریف نشده؛ از «تعرفه‌های سالانه» استفاده کنید یا نرخ را دستی وارد کنید.')+
+          (gradeLabel(v)?' درجه ثبت‌شده: '+gradeLabel(v)+'؛ نرخ قرارداد قابل ویرایش است.':'')+
+          (v.appleTariffYear!=null&&v.appleTariffYear!==year?' تاریخ فصل یا مبنا تغییر کرده؛ تعرفه را مجدداً انتخاب کنید یا «نرخ دستی / حذف درجه» را بزنید.':'');
+      };
       const upd = () => {
+        updPresets();
         if(v.stockOnly){out.textContent='این رکورد صرفاً موجودی آماری است؛ کرایه از روی گزارش خلاصه قابل محاسبه نیست.';return;}
         const f=F.lotFee(v);
         if(v.billing==='seasonal'){
@@ -46,7 +76,7 @@
         }else out.textContent=v.inDate?`مدت: ${LD.faNum(f.days)} روز — کرایه تا ${v.outDate ? 'خروج' : 'امروز'}: ${LD.money(f.fee)} تومان`:'';
       };
       upd(); setTimeout(()=>{const modal=out.closest('.modal');modal?.addEventListener('input',upd);modal?.addEventListener('change',upd);modal?.addEventListener('click',()=>setTimeout(upd,50));},0);
-      return out;
+      return h('div',presets,out);
     },
   });
   const exitLot = (lot) => {
@@ -74,6 +104,7 @@
   LD.pages.coldstore = {
     title: 'سردخانه',
     edit: (r) => lotPage.edit(r),
+    tariffSettings: () => tariffSettings(),
     statement(personId) {
       const s = F.customerStatement(personId), p = LD.db.get('people', personId);
       const body = h('div.print-area',
@@ -81,7 +112,7 @@
         p.code ? h('p', 'کد مشتری: ', h('b', p.code)) : null,
         h('p.muted', 'تاریخ گزارش: ' + J.fmt(LD.todayISO(), true) + (p.phone ? ' — تلفن: ' + LD.faNum(p.phone) : '')),
         ui.table({ rows: s.lots.sort((a, b) => a.inDate.localeCompare(b.inDate)), cols: [
-          { label: 'محصول', get: (l) => l.product + (l.variety ? ' (' + l.variety + ')' : '') },
+          { label: 'محصول', get: (l) => productLabel(l) },
           { label: 'ورود', get: (l) => J.fmt(l.inDate) }, { label: 'خروج', get: (l) => l.outDate ? J.fmt(l.outDate) : 'در انبار' },
           { label: 'مقدار', get: (l) => [l.cartons ? LD.fmt(l.cartons) + ' کارتن' : '', l.weightKg ? LD.fmt(l.weightKg) + ' کیلو' : ''].filter(Boolean).join(' / ') },
           { label: 'روز', num: true, get: (l) => LD.fmt(F.lotFee(l).days) },
@@ -108,6 +139,7 @@
         h('div.toolbar', h('div.seg', [['stock', 'موجودی فعلی'], ['all', 'همه محموله‌ها'], ['customers', 'مشتریان و مطالبات']].map(([k, l]) => h('button' + (tab === k ? '.on' : ''), { onclick: () => { sessionStorage.setItem('ld.cstab', k); LD.router.refresh(); } }, l))),
           h('span.spacer'), h('button.btn', { onclick: importReport }, ui.icon('list', 16), ' ورود آمار نرم‌افزار سردخانه'),
           h('button.btn', { onclick: () => roomSettings() }, 'اتاق‌ها و نرخ پیش‌فرض'),
+          h('button.btn', { onclick: () => tariffSettings() }, 'تعرفه‌های سالانه'),
           h('button.btn', { onclick: () => LD.pages.people.edit({ role: 'customer' }) }, '+ مشتری'),
           h('button.btn.primary', { onclick: () => lotPage.edit() }, ui.icon('plus', 16), ' ورود محموله')),
         lots.some(l=>F.lotFee(l).invalid)?h('p.warn','کرایه برخی محموله‌های دوره‌ای نیازمند تطبیق است و در مطالبات منظور نشده.'):null,
@@ -148,7 +180,7 @@
   const lotTable = (rows) => ui.table({ rows, onRow: (l) => lotPage.edit(l), empty: 'محموله‌ای نیست', cols: [
     { label: 'کد', get: (l) => F.lotCode(l) || '—' },
     { label: 'مشتری', get: (l) => F.personName(l.personId) },
-    { label: 'محصول', get: (l) => l.product + (l.variety ? ' · ' + l.variety : '') },
+    { label: 'محصول', get: (l) => productLabel(l) },
     { label: 'اتاق / پارتیشن', get: (l) => [l.room, l.partition && 'پ ' + l.partition].filter(Boolean).join(' · ') || '—' },
     { label: 'مقدار', get: (l) => [l.cartons ? LD.fmt(l.cartons) + ' کارتن' : '', l.weightKg ? LD.fmt(l.weightKg) + ' kg' : ''].filter(Boolean).join(' / ') || '—' },
     { label: 'ورود', get: (l) => J.fmt(l.inDate) },
@@ -237,6 +269,25 @@
       { k: 'coldRooms', label: 'اتاق‌ها', type: 'list', addLabel: 'اتاق', fields: [{ k: 'name', label: 'نام اتاق', placeholder: 'نام اتاق' }, { k: 'capacityKg', label: 'ظرفیت (کیلوگرم)', type: 'number', placeholder: 'ظرفیت کیلوگرم' }] },
     ],
     onSave: (v) => { LD.db.setSettings({ coldRooms: v.coldRooms.filter((r) => r.name), csDefaultRate: v.csDefaultRate }); LD.router.refresh(); },
+  });
+
+  const tariffSettings = () => ui.form({
+    title:'تعرفه‌های سالانه سیب',
+    value:{csAppleTariffs:Array.isArray(LD.state.data.settings.csAppleTariffs)?LD.state.data.settings.csAppleTariffs:[]},
+    fields:[{k:'csAppleTariffs',label:'فصل (سال شروع از مهر) و نرخ کامل دوره به تومان/کیلو',type:'list',addLabel:'افزودن فصل',
+      newRow:()=>({year:F.seasonBounds(LD.todayISO()).year}),
+      fields:[
+        {k:'year',label:'سال شمسی',compact:false,type:'number',placeholder:'سال شمسی شروع مهر'},
+        {k:'grade1',label:'سیب درجه ۱',compact:false,type:'money',placeholder:'درجه ۱ (تومان/کیلو)'},
+        {k:'grade2',label:'سیب درجه ۲',compact:false,type:'money',placeholder:'درجه ۲ (تومان/کیلو)'},
+      ]}],
+    extra:()=>h('p.hint-box','برای هر سال یک ردیف تعریف کنید. نرخ روزانه جداگانه در قرارداد وارد می‌شود. تغییر تعرفه‌ها، نرخ قراردادهای ثبت‌شده را تغییر نمی‌دهد.'),
+    onSave:v=>{
+      const e=F.validateAppleTariffs(v.csAppleTariffs);
+      if(e)throw new Error(e);
+      LD.db.setSettings({csAppleTariffs:v.csAppleTariffs.map(({year,grade1,grade2})=>({year,grade1,grade2}))});
+      LD.router.refresh();
+    },
   });
 
   /* ================= کافه ================= */

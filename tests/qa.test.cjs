@@ -60,5 +60,5 @@ test('simulated service worker lifecycle, offline shell, sensitive requests and 
   assert.equal(await fetchEvent(request(scope+'?text=synthetic','navigate')),'static:'+scope+'index.html');
   assert.equal(network.at(-1)[1].cache,'no-store');
   for(const req of [request(scope+'?code=synthetic','navigate',new Headers({Authorization:'synthetic'})),request(scope+'life-data.ldb'),request(scope+'styles.css?token=synthetic'),request('https://other.invalid/styles.css'),request(scope,'cors',new Headers(),'POST')])assert.equal(fetchEvent(req),undefined);
-  const active=all.get('lifedashboard-/trial/-qa-v9-seasonal');assert.ok([...active.keys()].every(k=>!k.includes('?')&&!k.includes('.ldb')));
+  const active=all.get('lifedashboard-/trial/-qa-v10-apple-tariffs');assert.ok([...active.keys()].every(k=>!k.includes('?')&&!k.includes('.ldb')));
 });

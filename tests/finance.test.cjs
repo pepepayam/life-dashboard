@@ -304,3 +304,34 @@ test('seasonal form exposes new fields only for seasonal, old contracts unchange
   }
   assert.equal(F.lotFee(d.csLots[0]).fee,original);assert.equal(d.csLots[0].billing,'monthly');
 });
+
+test('annual apple tariffs are private, year-specific, validated, and apply only to seasonal kg apples',()=>{
+  const {LD,F,d,lot}=fixture(), J=LD.J;
+  assert.deepEqual(plain(d.settings.csAppleTariffs),[]);
+  const rows=[{year:1405,grade1:9000,grade2:4000},{year:1406,grade1:9500,grade2:4500}];
+  const l=lot({product:'سیب قرمز',billing:'seasonal',inDate:J.toISO(1405,7,1)});
+  assert.equal(F.appleTariff(l,'grade1'),null);
+  d.settings.csAppleTariffs=rows;
+  assert.deepEqual(plain(F.appleTariff(l,'grade1')),{year:1405,rate:9000});
+  assert.deepEqual(plain(F.appleTariff(l,'grade2')),{year:1405,rate:4000});
+  assert.equal(F.appleTariff({...l,inDate:J.toISO(1406,7,1)},'grade1').rate,9500);
+  for(const p of [{basis:'carton'},{billing:'monthly'},{product:'سیب‌زمینی'},{product:'گلابی'},{inDate:J.toISO(1406,1,1)},{inDate:J.toISO(1404,7,1)}]) assert.equal(F.appleTariff({...l,...p},'grade1'),null);
+  for(const r of [[...rows,rows[0]],[{year:1405,grade1:1}],[{year:1405,grade1:null,grade2:1}],[{year:1405,grade1:-1,grade2:1}],[{year:1.5,grade1:1,grade2:2}],[{year:1405,grade1:1.5,grade2:2}],[{year:3177,grade1:1,grade2:2}]]) assert.ok(F.validateAppleTariffs(r));
+  assert.equal(F.validateAppleTariffs(rows),null);
+});
+test('annual tariff settings form rejects duplicates and never changes recorded contract rates',()=>{
+  const {LD,F,d,lot,forms,changes}=fixture(),J=LD.J;
+  const l=lot({product:'سیب',billing:'seasonal',inDate:J.toISO(1405,7,1),seasonRate:9000,seasonDailyRate:50,appleGrade:'grade1',appleTariffYear:1405});
+  d.csLots=[l];
+  LD.pages.coldstore.tariffSettings();
+  const f=forms.at(-1);
+  assert.throws(()=>f.onSave({csAppleTariffs:[{year:1405,grade1:100,grade2:50},{year:1405,grade1:200,grade2:100}]}));
+  assert.equal(changes.length,0);
+  f.onSave({csAppleTariffs:[{year:1405,grade1:9500,grade2:4500},{year:1406,grade1:9900,grade2:5000}]});
+  assert.equal(F.lotFee(l,J.toISO(1405,12,29)).fee,900000);
+  assert.equal(d.csLots[0].seasonRate,9000);
+  assert.equal(F.validate('csLots',l),null);
+  assert.ok(F.validate('csLots',{...l,inDate:J.toISO(1406,7,1)}));
+  assert.ok(F.validate('csLots',{...l,basis:'carton'}));
+  assert.equal(F.validate('csLots',{...l,inDate:J.toISO(1406,7,1),appleTariffYear:null,appleGrade:null}),null);
+});

@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v9-seasonal');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v10-apple-tariffs');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -151,8 +151,16 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     // Create a seasonal coldstore contract through the existing offline form.
     const pid=await page.evaluate(()=>LD.db.put('people',{name:'مشتری دوره‌ای ساختگی',role:'customer',code:'999'}));
     await page.locator('#nav .nav-link[data-nav="coldstore"]').click();
-    await page.getByRole('button',{name:/ورود محموله/}).click();
     const fld=k=>page.locator('[data-k="'+k+'"]');
+    // Configure synthetic annual rates through the private settings form while offline.
+    await page.getByRole('button',{name:'تعرفه‌های سالانه',exact:true}).click();
+    await page.getByRole('button',{name:/افزودن فصل/}).click();
+    await fld('year').locator('input').fill('۱۴۰۴');
+    await fld('grade1').locator('input').fill('۸۰۰۰');
+    await fld('grade2').locator('input').fill('۴۰۰۰');
+    await page.getByRole('button',{name:'ذخیره',exact:true}).click();
+    await page.locator('.modal-back').waitFor({state:'detached'});
+    await page.getByRole('button',{name:/ورود محموله/}).click();
     await fld('personId').locator('select').selectOption(pid);
     await fld('product').locator('input').fill('سیب آزمایشی');
     await fld('weightKg').locator('input').fill('۱۰۰');
@@ -161,12 +169,24 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await fld('outDate').locator('input').fill('۱۴۰۵/۰۱/۰۳');
     await fld('billing').locator('select').selectOption('seasonal');
     await fld('basis').locator('select').selectOption('kg');
-    await fld('seasonRate').locator('input').fill('۸۰۰۰');
+    const grade1=page.getByRole('button',{name:/سیب درجه ۱ —/});
+    const grade2=page.getByRole('button',{name:/سیب درجه ۲ —/});
+    await grade2.click();
+    assert.equal(await page.evaluate(()=>LD.strictNum(document.querySelector('[data-k="seasonRate"] input').value)),4000);
+    await grade1.click();
+    assert.equal(await page.evaluate(()=>LD.strictNum(document.querySelector('[data-k="seasonRate"] input').value)),8000);
+    assert.equal(await fld('seasonDailyRate').locator('input').inputValue(),'');
     await fld('seasonDailyRate').locator('input').fill('۵۰');
     await page.locator('.modal .hint-box').filter({hasText:'۸۱۵,۰۰۰'}).waitFor();
     await page.getByRole('button',{name:'ذخیره',exact:true}).click();
     await page.locator('.modal-back').waitFor({state:'detached'});
     assert.equal(await page.evaluate(()=>LD.fin.lotFee(LD.db.list('csLots')[0],'2026-12-26').fee),815000);
+    assert.equal(await page.evaluate(()=>LD.db.list('csLots')[0].appleGrade),'grade1');
+    await page.getByRole('button',{name:'تعرفه‌های سالانه',exact:true}).click();
+    await fld('grade1').locator('input').fill('۹۰۰۰');
+    await page.getByRole('button',{name:'ذخیره',exact:true}).click();
+    await page.locator('.modal-back').waitFor({state:'detached'});
+    assert.equal(await page.evaluate(()=>LD.db.list('csLots')[0].seasonRate),8000);
     await page.getByRole('button',{name:'همه محموله‌ها',exact:true}).click();
     await page.getByText('کرایه دوره: ۸۰۰,۰۰۰ تومان؛ ۳ روز اضافه: ۱۵,۰۰۰ تومان؛ جمع: ۸۱۵,۰۰۰ تومان',{exact:true}).waitFor();
     await page.evaluate(()=>LD.checkpoint());

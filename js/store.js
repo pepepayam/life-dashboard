@@ -40,6 +40,7 @@ LD.defaultData = () => {
         { word: 'بنزین', unitId: 'personal', categoryId: catId('personal', 'حمل‌ونقل و خودرو') },
       ],
       autoLockMin: 15,
+      csAppleTariffs: [],
     },
     tombstones: {},
     units, categories: cats,

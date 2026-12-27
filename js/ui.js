@@ -216,7 +216,7 @@ LD.ui = (() => {
         const box = h('div.sublist');
         const draw = () => {
           box.innerHTML = '';
-          rows.forEach((r, i) => box.append(h('div.sub-row', f.fields.map((sf) => { const fe = buildField(Object.assign({}, sf, { compact: true }), r, () => onChange(f.k)); fe.classList.add('sub-f'); return fe; }),
+          rows.forEach((r, i) => box.append(h('div.sub-row', f.fields.map((sf) => { const fe = buildField(Object.assign({}, sf, { compact: sf.compact !== false }), r, () => onChange(f.k)); fe.classList.add('sub-f'); return fe; }),
             h('button.icon-btn', { type: 'button', 'aria-label': 'حذف', onclick: () => { rows.splice(i, 1); draw(); onChange(f.k); } }, icon('trash', 16)))));
           box.append(h('button.btn.sm', { type: 'button', onclick: () => { rows.push(Object.assign({ id: LD.uid() }, f.newRow ? f.newRow() : {})); draw(); } }, '+ ' + (f.addLabel || 'افزودن')));
         };
@@ -280,7 +280,11 @@ LD.ui = (() => {
     const saveBtn=h('button.btn.primary',{type:'button',onclick:save},'ذخیره');
     box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save(); });
     m = modal({
-      title, wide, dismissOutside:false, body: [box, extra ? extra(val) : null, err],
+      title, wide, dismissOutside:false, body: [box, extra ? extra(val, (key, value) => {
+        const input=els[key]?._input;
+        if(!input || !fields.some(f=>f.k===key && ['number','money'].includes(f.type))) return false;
+        input.value=LD.fmt(value,8); input.dispatchEvent(new Event('input', {bubbles:true})); return true;
+      }) : null, err],
       actions: [
         onDelete ? h('button.btn.danger.ghost', { onclick: async () => { if (saving) return; if (await confirm('این مورد حذف شود؟', 'حذف')) { if (await onDelete(val) !== false) m.close(); } } }, 'حذف') : null,
         h('span.spacer'),

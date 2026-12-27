@@ -45,6 +45,7 @@ LD.fin = {
     }
     if (col === 'assets' && (!nn(v.qty) || !nn(v.value) || !nn(v.buyPrice))) return badAmount;
     if (col === 'csLots') {
+      if (v.appleTariffYear!=null && (this.appleTariffYear(v)!==v.appleTariffYear || !['grade1','grade2'].includes(v.appleGrade))) return 'فصل یا مبنای تعرفه سیب تغییر کرده؛ درجه را مجدداً انتخاب یا نرخ دستی را تأیید کنید';
       if (!nn(v.weightKg) || !whole(v.cartons) || (v.billing !== 'seasonal' && !nn(v.rate)) || !this.validDate(v.inDate) || (v.outDate && (!this.validDate(v.outDate) || v.outDate < v.inDate))) return 'وزن، تعداد، نرخ و تاریخ ورود/خروج را بررسی کنید';
       if (v.billing === 'seasonal' && !v.stockOnly) {
         if (!['kg','carton','fixed'].includes(v.basis) || !this.seasonBounds(v.inDate) || !this.validSeasonRates(v)) return 'نرخ کامل دوره و نرخ روزانه بعد از اسفند را جداگانه و معتبر وارد کنید';
@@ -218,6 +219,32 @@ LD.fin = {
       const j=LD.J.toJalali(inDate), year=j.jm>=7?j.jy:j.jy-1;
       return {year,start:LD.J.toISO(year,7,1),end:LD.J.toISO(year,12,LD.J.monthLength(year,12)),dailyStart:LD.J.toISO(year+1,1,1)};
     } catch (_) { return null; }
+  },
+  // Tariffs are user settings, never bundled with the public application.
+  validateAppleTariffs(rows) {
+    if (!Array.isArray(rows)) return 'فهرست تعرفه‌ها نامعتبر است';
+    const years=new Set();
+    for (const r of rows) {
+      if (!r || !Number.isSafeInteger(r.year) || r.year<1 || r.year>=3177 || years.has(r.year)) return 'سال شمسی معتبر و غیرتکراری وارد کنید';
+      if (![r.grade1,r.grade2].every(n=>typeof n==='number'&&this.whole(n)&&n>=0)) return 'نرخ هر دو درجه را به تومان، کامل و غیرمنفی وارد کنید';
+      years.add(r.year);
+    }
+    return null;
+  },
+  isAppleProduct(product) {
+    const s=String(product||'').trim().replace(/\u200c/g,' ');
+    return /^سیب(?:$|\s)/.test(s) && !/^سیب\s*زمینی/.test(s);
+  },
+  appleTariffYear(lot) {
+    if(lot.billing!=='seasonal'||lot.basis!=='kg'||!this.isAppleProduct(lot.product)) return null;
+    const b=this.seasonBounds(lot.inDate);
+    return b && lot.inDate>=b.start && lot.inDate<=b.end ? b.year : null;
+  },
+  appleTariff(lot, grade, rows=LD.state.data.settings.csAppleTariffs) {
+    const year=this.appleTariffYear(lot);
+    if(year===null||!['grade1','grade2'].includes(grade)||!Array.isArray(rows)||this.validateAppleTariffs(rows)) return null;
+    const row=rows.find(r=>r.year===year);
+    return row ? {year,rate:row[grade]} : null;
   },
   validSeasonRates(lot) {
     return [lot.seasonRate,lot.seasonDailyRate].every(v=>v!==''&&v!=null&&(typeof v==='number'||typeof v==='string'&&v.trim()!=='')&&this.nonnegative(v));
