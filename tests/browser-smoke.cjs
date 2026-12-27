@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v10-apple-tariffs');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v10-apple-tariffs-2');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -172,9 +172,9 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     const grade1=page.getByRole('button',{name:/سیب درجه ۱ —/});
     const grade2=page.getByRole('button',{name:/سیب درجه ۲ —/});
     await grade2.click();
-    assert.equal(await page.evaluate(()=>LD.strictNum(document.querySelector('[data-k="seasonRate"] input').value)),4000);
+    await page.waitForFunction(()=>LD.strictNum(document.querySelector('[data-k="seasonRate"] input').value)===4000);
     await grade1.click();
-    assert.equal(await page.evaluate(()=>LD.strictNum(document.querySelector('[data-k="seasonRate"] input').value)),8000);
+    await page.waitForFunction(()=>LD.strictNum(document.querySelector('[data-k="seasonRate"] input').value)===8000);
     assert.equal(await fld('seasonDailyRate').locator('input').inputValue(),'');
     await fld('seasonDailyRate').locator('input').fill('۵۰');
     await page.locator('.modal .hint-box').filter({hasText:'۸۱۵,۰۰۰'}).waitFor();

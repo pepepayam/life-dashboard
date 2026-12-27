@@ -58,8 +58,9 @@
         manual.hidden=v.appleTariffYear==null;
         for(let i=0;i<buttons.length;i++){
           const t=F.appleTariff(v,appleGrades[i][0]);
-          buttons[i].disabled=!t;
-          buttons[i].textContent=appleGrades[i][1]+(t?' — '+LD.money(t.rate)+' تومان/کیلو':'');
+          const caption=appleGrades[i][1]+(t?' — '+LD.money(t.rate)+' تومان/کیلو':'');
+          if(buttons[i].disabled!==!t)buttons[i].disabled=!t;
+          if(buttons[i].textContent!==caption)buttons[i].textContent=caption;
         }
         status.textContent=(F.appleTariff(v,'grade1')?'فصل '+LD.faNum(year)+'؛ با انتخاب درجه، فقط نرخ دوره پر می‌شود.':'تعرفه این فصل تعریف نشده؛ از «تعرفه‌های سالانه» استفاده کنید یا نرخ را دستی وارد کنید.')+
           (gradeLabel(v)?' درجه ثبت‌شده: '+gradeLabel(v)+'؛ نرخ قرارداد قابل ویرایش است.':'')+
