@@ -5,6 +5,7 @@ LD.ui = (() => {
 
   /* ---- آیکن‌ها (stroke) ---- */
   const ICONS = {
+    search: 'M21 21l-5-5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0',
     home: 'M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10',
     list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
     wallet: 'M3 7h18v13H3zM3 7l3-4h12l3 4M16 13h2',

@@ -1,8 +1,8 @@
 /* Service Worker: فقط فایل‌های ثابت خود برنامه؛ هیچ داده یا URL پارامتردار ذخیره نمی‌شود. */
 const scope = self.registration.scope;
 const PREFIX = 'lifedashboard-' + new URL(scope).pathname + '-';
-const CACHE = PREFIX + 'qa-v7-2';
-const FILES = ['./', './index.html', './styles.css', './manifest.webmanifest', './icon.svg', './apple-touch-icon.png', './icon-192.png', './icon-512.png', './icon-maskable.png', './js/app.js', './js/assistant.js', './js/assistant-cloud.js', './js/assistant-page.js', './js/backups.js', './js/charts.js', './js/credentials.js', './js/crypto.js', './js/finance.js', './js/github.js', './js/jalali.js', './js/onedrive.js', './js/pages-biz.js', './js/pages-core.js', './js/reports.js', './js/settings.js', './js/sms.js', './js/store.js', './js/ui.js', './js/util.js', './js/voice.js'];
+const CACHE = PREFIX + 'qa-v8-search';
+const FILES = ['./', './index.html', './styles.css', './manifest.webmanifest', './icon.svg', './apple-touch-icon.png', './icon-192.png', './icon-512.png', './icon-maskable.png', './js/app.js', './js/search.js', './js/search-page.js', './js/assistant.js', './js/assistant-cloud.js', './js/assistant-page.js', './js/backups.js', './js/charts.js', './js/credentials.js', './js/crypto.js', './js/finance.js', './js/github.js', './js/jalali.js', './js/onedrive.js', './js/pages-biz.js', './js/pages-core.js', './js/reports.js', './js/settings.js', './js/sms.js', './js/store.js', './js/ui.js', './js/util.js', './js/voice.js'];
 const assets = new Set(FILES.map(path => new URL(path, scope).href));
 const shell = new URL('./index.html', scope).href;
 self.addEventListener('install', e => {

@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v7-2');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v8-search');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -124,6 +124,31 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.getByRole('button',{name:'پاک کردن',exact:true}).click();
     assert.equal(await question.inputValue(),'');
     console.log(engine+' assistant read-only analysis successful offline');
+    // Global search must work on mobile after actual network shutdown.
+    await page.locator('.top-search').click();
+    const search=page.getByRole('searchbox',{name:'جستجوی همه اطلاعات'});
+    await search.waitFor();
+    const dataBefore=await page.evaluate(()=>JSON.stringify(LD.state.data));
+    await search.fill('۱۲۳٬۰۰۰ تومان');
+    await page.locator('.search-result').filter({hasText:'۱۲۳,۰۰۰'}).waitFor();
+    await page.getByRole('combobox',{name:'نوع اطلاعات'}).selectOption('people');
+    await page.getByText('موردی پیدا نشد.',{exact:false}).waitFor();
+    await page.getByRole('combobox',{name:'نوع اطلاعات'}).selectOption('transactions');
+    await page.locator('.search-result').click();
+    await page.getByRole('dialog').waitFor();
+    assert.equal(await page.locator('[data-k="amount"] input').inputValue().then(v=>v.replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[,٬]/g,'')), '123000');
+    await page.getByRole('button',{name:'بستن',exact:true}).click();
+    await page.locator('.search-result').waitFor();
+    assert.equal(await page.evaluate(()=>JSON.stringify(LD.state.data)),dataBefore,'search and opening must not mutate records');
+    assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('۱۲۳٬۰۰۰ تومان')||JSON.stringify(sessionStorage).includes('۱۲۳٬۰۰۰ تومان')||location.href.includes(encodeURIComponent('۱۲۳٬۰۰۰ تومان'))),false);
+    for(const width of [320,390,768,1024,1440]){
+      await page.setViewportSize({width,height:844});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'search overflow at '+width);
+    }
+    await page.getByRole('button',{name:'پاک کردن',exact:true}).click();
+    assert.equal(await search.inputValue(),'');
+    console.log(engine+' global offline search, filter, direct record, privacy and mobile widths validated');
+
     assert.equal(errors.length,0,errors.join('\n'));
     console.log(engine+' browser smoke passed (desktop, mobile widths, form, report, offline; synthetic only).');
     await context.close();

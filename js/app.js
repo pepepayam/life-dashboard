@@ -188,7 +188,7 @@ LD.app = (() => {
 
   /* ---------- پوسته ---------- */
   const NAV = [
-    ['نمای کلی', [['dashboard','داشبورد','home'],['assistant','دستیار Pepe AI','bulb'],['reports','گزارش‌ها','report']]],
+    ['نمای کلی', [['dashboard','داشبورد','home'],['search','جستجوی اطلاعات','search'],['assistant','دستیار Pepe AI','bulb'],['reports','گزارش‌ها','report']]],
     ['امور مالی', [['transactions','تراکنش‌ها','list'],['accounts','حساب‌ها و دارایی','wallet'],['cheques','چک‌ها','cheque'],['debts','وام، طلب و بدهی','money']]],
     ['کسب‌وکار', [['coldstore','سردخانه','box'],['cafe','کافه','cup'],['projects','پروژه‌ها','project'],['ideas','ایده‌ها','bulb']]],
     ['اطلاعات و برنامه‌ریزی', [['vault','اطلاعات کاربردی','vault'],['reminders','یادآورها','bell'],['people','اشخاص','users']]],
@@ -234,6 +234,7 @@ LD.app = (() => {
     top.append(h('button.icon-btn.menu-btn', {'data-menu-toggle':'true','aria-controls':'nav','aria-expanded':'false','aria-label':'منو',onclick:openMenu},ui.icon('menu')),
       h('h1#page-title',''), trial()?h('span.badge.warn','آزمایشی'):null,h('span.spacer'),
       h('button.save-indicator',{title:'وضعیت ذخیره و همگام‌سازی؛ باز کردن تنظیمات',onclick:()=>LD.router.go('settings')},h('span#save-status',{'data-s':'pending',role:'status','aria-live':'polite'},'در حال بررسی…')),
+      h('button.icon-btn.top-search',{title:'جستجوی اطلاعات','aria-label':'جستجوی اطلاعات',onclick:()=>LD.router.go('search')},ui.icon('search')),
       h('button.icon-btn.top-voice',{title:'ثبت صوتی','aria-label':'ثبت صوتی',onclick:()=>LD.voice.quickVoice()},ui.icon('mic')),
       sync,h('button.icon-btn',{title:'قفل','aria-label':'قفل',onclick:lock},ui.icon('lock')));
     const bb = document.getElementById('bottombar'); bb.innerHTML='';

@@ -584,3 +584,22 @@ input.invalid { border-color: var(--bad); }
 .pepe-payload { direction:ltr; text-align:left; white-space:pre-wrap; overflow-wrap:anywhere; max-height:280px; overflow:auto; background:var(--surface-2); border:1px solid var(--line); border-radius:8px; padding:10px; font-size:.83rem; }
 .pepe-cloud-review,.pepe-cloud-response { display:grid; gap:10px; min-width:0; }
 .pepe-answer { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+/* Global search — keyboard/mobile, theme tokens and bounded text layout */
+.search-panel { max-width: 960px; margin-inline:auto; }
+.search-controls { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto; align-items:end; gap:12px; }
+.search-controls label { display:grid; gap:6px; min-width:0; }
+.search-controls input,.search-controls select { width:100%; min-width:0; }
+.search-status { margin-block:12px; }
+.search-results { display:grid; gap:8px; }
+.search-result { display:flex; align-items:center; justify-content:space-between; gap:12px; text-align:start; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:12px 14px; min-height:54px; min-width:0; width:100%; cursor:pointer; }
+.search-result:hover,.search-result:focus-visible { background:var(--accent-soft); border-color:var(--accent); }
+.search-result-copy { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; }
+.search-result-type { font-size:.78rem; color:var(--accent); font-weight:600; }
+.search-result > .ic { flex-shrink:0; }
+.search-more { justify-self:center; }
+@media screen and (max-width:520px) {
+  .search-controls { grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+  .search-input-label { grid-column:1/-1; }
+  .search-result { padding:12px; }
+}
