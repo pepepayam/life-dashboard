@@ -7,11 +7,12 @@ const MIME = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset
 const STATIC = new Set(['index.html','styles.css','sw.js','manifest.webmanifest','apple-touch-icon.png','icon.svg','icon-192.png','icon-512.png','icon-maskable.png',
   ...fs.readdirSync(path.join(ROOT,'js')).filter(x=>/^[a-z-]+\.js$/.test(x)).map(x=>'js/'+x)]);
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'self'; manifest-src 'self'";
-function createPreview(){
+function createPreview({assistantHandler=null}={}){
   return http.createServer((req,res)=>{
     const host=req.headers.host||'';
     if(!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)){res.writeHead(403);return res.end('Local preview only');}
     const headers={'Content-Security-Policy':CSP,'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cache-Control':'no-store','X-Frame-Options':'DENY','Permissions-Policy':'microphone=(), camera=(), geolocation=()'};
+    if(assistantHandler && req.url==='/api/assistant')return assistantHandler(req,res);
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405,headers);return res.end();}
     let u;try{u=new URL(req.url,'http://localhost');}catch{res.writeHead(400,headers);return res.end();}
     const name=u.pathname==='/'?'index.html':u.pathname.slice(1);
@@ -21,7 +22,7 @@ function createPreview(){
       let body=fs.readFileSync(file);
       if(name==='index.html'){
         // Trial never loads third-party fonts; unmistakable indicator inside the document.
-        body=Buffer.from(body.toString('utf8').replace(/<link[^>]+https:\/\/fonts\.(?:googleapis|gstatic)\.com[^>]*>\n?/g,'').replace('<body>','<body data-trial="local">'));
+        body=Buffer.from(body.toString('utf8').replace(/<link[^>]+https:\/\/fonts\.(?:googleapis|gstatic)\.com[^>]*>\n?/g,'').replace('<body>',assistantHandler?'<body data-trial="local" data-assistant-cloud="enabled">':'<body data-trial="local">'));
       }
       res.writeHead(200,{...headers,'Content-Type':MIME[path.extname(file)],'Content-Length':body.length});
       return res.end(req.method==='HEAD'?undefined:body);

@@ -579,3 +579,8 @@ input.invalid { border-color: var(--bad); }
  .pepe-ask .btn { flex:1; }
  .pepe-ask-label { flex-basis:100%; }
 }
+.pepe-cloud { border-top:1px solid var(--line); padding-top:14px; display:grid; gap:10px; min-width:0; }
+.pepe-cloud textarea { width:100%; min-width:0; resize:vertical; }
+.pepe-payload { direction:ltr; text-align:left; white-space:pre-wrap; overflow-wrap:anywhere; max-height:280px; overflow:auto; background:var(--surface-2); border:1px solid var(--line); border-radius:8px; padding:10px; font-size:.83rem; }
+.pepe-cloud-review,.pepe-cloud-response { display:grid; gap:10px; min-width:0; }
+.pepe-answer { white-space:pre-wrap; overflow-wrap:anywhere; }

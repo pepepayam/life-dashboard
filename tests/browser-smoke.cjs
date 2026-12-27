@@ -6,7 +6,12 @@ const engine=process.env.QA_BROWSER||'chromium';
 assert.ok(['chromium','firefox','webkit'].includes(engine),'unsupported browser engine');
 const browserType=playwright[engine];
 const {createPreview}=require('../tools/preview.cjs');
-const server=createPreview();
+const {createAssistantHandler}=require('../tools/assistant-api.cjs');
+const cloudCalls=[];
+const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'synthetic-server-key',fetchImpl:async(url,opts)=>{
+  cloudCalls.push(JSON.parse(opts.body));
+  return Response.json({status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'پاسخ ساختگی API'}]}]});
+}})});
 (async()=>{
   let browser;
   try{
@@ -36,8 +41,29 @@ const server=createPreview();
     assert.equal(await page.evaluate(()=>LD.db.list('transactions').length),1);
     assert.equal(await page.evaluate(()=>LD.db.list('transactions')[0].amount),123000);
     await page.evaluate(()=>LD.checkpoint());
+    // Real same-origin browser request against a fake upstream; no real API access.
+    await page.locator('#nav .nav-link[data-nav="assistant"]').click();
+    await page.getByRole('button',{name:/^وضعیت مالی/}).click();
+    const cloudQuestion=page.getByLabel('سؤال ابری',{exact:true});
+    await cloudQuestion.fill('خلاصه را بررسی کن');
+    await page.getByRole('button',{name:'پیش‌نمایش اطلاعات ارسالی',exact:true}).click();
+    await page.locator('.pepe-payload').waitFor();
+    assert.equal(cloudCalls.length,0,'preview must not contact API');
+    await page.getByRole('button',{name:'انصراف',exact:true}).click();
+    assert.equal(cloudCalls.length,0,'cancel must not contact API');
+    await page.getByRole('button',{name:'پیش‌نمایش اطلاعات ارسالی',exact:true}).click();
+    const shown=JSON.parse(await page.locator('.pepe-payload').textContent());
+    assert.equal(shown.summary.numbers.expense,123000);
+    await page.getByRole('button',{name:'تأیید و ارسال به OpenAI',exact:true}).click();
+    await page.locator('.pepe-answer').filter({hasText:'پاسخ ساختگی API'}).waitFor();
+    assert.equal(cloudCalls.length,1);
+    assert.deepEqual(JSON.parse(cloudCalls[0].input),shown,'only reviewed payload sent');
+    assert.equal(cloudCalls[0].store,false);
+    assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('خلاصه را بررسی کن')||JSON.stringify(sessionStorage).includes('خلاصه را بررسی کن')),false);
+    await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
+    console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v7');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v7-2');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
