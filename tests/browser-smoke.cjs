@@ -14,7 +14,7 @@ const server=createPreview();
     const origin='http://127.0.0.1:'+server.address().port;
     browser=await browserType.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
     const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'allow'});
-    await context.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
+    await context.route(url=>url.origin!==origin,route=>route.abort());
     const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(String(e)));
     await page.goto(origin);
     await page.getByRole('button',{name:/فقط همین دستگاه/}).click();
@@ -36,9 +36,16 @@ const server=createPreview();
     assert.equal(await page.evaluate(()=>LD.db.list('transactions').length),1);
     assert.equal(await page.evaluate(()=>LD.db.list('transactions')[0].amount),123000);
     await page.evaluate(()=>LD.checkpoint());
-    // Real offline reload of the encrypted local replica and static service worker cache.
-    await context.setOffline(true);
-    await page.reload();
+    console.log(engine+' local synthetic transaction saved; checking offline cache');
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v6');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    assert.equal(cached,true,'offline shell and app script are cached');
+    // Stop the actual server, not just Playwright's network emulation (which
+    // can bypass service workers in some engines). No HTTP response is possible.
+    await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
+    const unreachable=await page.evaluate(async()=>{try{await fetch('/__qa-network-probe',{cache:'no-store'});return false;}catch{return true;}});
+    assert.equal(unreachable,true,'server is actually unavailable');
+    await page.goto(origin+'/index.html');
+    console.log(engine+' offline navigation successful; checking unlock');
     await page.getByRole('heading',{name:'ورود',exact:true}).waitFor();
     await page.getByPlaceholder('رمز عبور',{exact:true}).fill('wrong-synthetic-pass');
     await page.getByRole('button',{name:'باز کردن',exact:true}).click();
@@ -48,7 +55,8 @@ const server=createPreview();
     await page.locator('.balance-card').waitFor();
     assert.equal(await page.evaluate(()=>LD.db.list('transactions').length),1);
     assert.equal(await page.evaluate(()=>LD.db.list('transactions')[0].amount),123000);
-    assert.equal(await page.evaluate(()=>navigator.onLine),false);
+    assert.equal(await page.evaluate(()=>!!navigator.serviceWorker.controller),true,'offline page controlled by service worker');
+    console.log(engine+' encrypted data recovered while server is stopped');
     await page.setViewportSize({width:390,height:844});
     await page.locator('#bottombar').waitFor();
     await page.getByRole('button',{name:'بیشتر',exact:true}).click();
@@ -67,9 +75,8 @@ const server=createPreview();
       await page.setViewportSize({width,height:844});
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'overflow at '+width);
     }
-    await context.setOffline(false);
     assert.equal(errors.length,0,errors.join('\n'));
     console.log(engine+' browser smoke passed (desktop, mobile widths, form, report, offline; synthetic only).');
     await context.close();
-  } finally {if(browser)await browser.close();server.close();}
-})().catch(e=>{console.error(e.message);process.exitCode=1;});
+  } finally {if(browser)await browser.close();if(server.listening)server.close();}
+})().catch(e=>{console.error(e.stack||e.message);process.exitCode=1;});
