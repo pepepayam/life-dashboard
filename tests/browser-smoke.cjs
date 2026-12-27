@@ -1,7 +1,10 @@
 /* Optional real-browser smoke test. Run with Playwright and a Chromium binary.
    Only temporary localhost, an isolated profile and synthetic local data. */
 const assert=require('node:assert/strict');
-const {chromium}=require('playwright');
+const playwright=require('playwright');
+const engine=process.env.QA_BROWSER||'chromium';
+assert.ok(['chromium','firefox','webkit'].includes(engine),'unsupported browser engine');
+const browserType=playwright[engine];
 const {createPreview}=require('../tools/preview.cjs');
 const server=createPreview();
 (async()=>{
@@ -9,7 +12,7 @@ const server=createPreview();
   try{
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const origin='http://127.0.0.1:'+server.address().port;
-    browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
+    browser=await browserType.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
     const context=await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'allow'});
     await context.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
     const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(String(e)));
@@ -31,10 +34,12 @@ const server=createPreview();
     await page.getByRole('button',{name:'ذخیره',exact:true}).click();
     await page.locator('.modal-back').waitFor({state:'detached'});
     assert.equal(await page.evaluate(()=>LD.db.list('transactions').length),1);
+    assert.equal(await page.evaluate(()=>LD.db.list('transactions')[0].amount),123000);
     await page.evaluate(()=>LD.checkpoint());
     // Real offline reload of the encrypted local replica and static service worker cache.
     await context.setOffline(true);
     await page.reload();
+    await page.getByRole('heading',{name:'ورود',exact:true}).waitFor();
     await page.getByPlaceholder('رمز عبور',{exact:true}).fill('wrong-synthetic-pass');
     await page.getByRole('button',{name:'باز کردن',exact:true}).click();
     await page.locator('#gate .err').filter({hasText:'رمز عبور اشتباه'}).waitFor();
@@ -42,6 +47,7 @@ const server=createPreview();
     await page.getByRole('button',{name:'باز کردن',exact:true}).click();
     await page.locator('.balance-card').waitFor();
     assert.equal(await page.evaluate(()=>LD.db.list('transactions').length),1);
+    assert.equal(await page.evaluate(()=>LD.db.list('transactions')[0].amount),123000);
     assert.equal(await page.evaluate(()=>navigator.onLine),false);
     await page.setViewportSize({width:390,height:844});
     await page.locator('#bottombar').waitFor();
@@ -49,11 +55,13 @@ const server=createPreview();
     await page.locator('#nav .nav-link[data-nav="reports"]').click();
     await page.getByRole('combobox',{name:'انتخاب گزارش'}).waitFor();
     await page.getByRole('combobox',{name:'بازه گزارش'}).selectOption('custom');
-    await page.getByLabel('از تاریخ',{exact:true}).fill('۱۴۰۵/۰۱/۰۱');
+    const date=await page.evaluate(()=>LD.J.fmt(LD.db.list('transactions')[0].date));
+    await page.getByLabel('از تاریخ',{exact:true}).fill(date);
     await page.getByLabel('از تاریخ',{exact:true}).press('Tab');
-    await page.getByLabel('تا تاریخ',{exact:true}).fill('۱۴۰۵/۱۲/۲۹');
+    await page.getByLabel('تا تاریخ',{exact:true}).fill(date);
     await page.getByLabel('تا تاریخ',{exact:true}).press('Tab');
     await page.locator('.paper .kpis').waitFor();
+    assert.match(await page.locator('.paper .kpis').innerText(),/۱۲۳[,٬]۰۰۰/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     for(const width of [320,390,768,1024,1440]){
       await page.setViewportSize({width,height:844});
@@ -61,7 +69,7 @@ const server=createPreview();
     }
     await context.setOffline(false);
     assert.equal(errors.length,0,errors.join('\n'));
-    console.log('Browser smoke passed (desktop, mobile, form, report, offline; synthetic only).');
+    console.log(engine+' browser smoke passed (desktop, mobile widths, form, report, offline; synthetic only).');
     await context.close();
   } finally {if(browser)await browser.close();server.close();}
 })().catch(e=>{console.error(e.message);process.exitCode=1;});

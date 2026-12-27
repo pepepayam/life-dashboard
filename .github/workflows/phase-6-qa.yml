@@ -1,0 +1,37 @@
+name: Phase 6 QA (synthetic only)
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase6-qa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser-qa:
+    if: github.ref == 'refs/heads/development'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check Node version
+        run: node -e "if (+process.versions.node.split('.')[0] < 20) process.exit(1)"
+      - name: Run automated regression tests
+        run: node --test tests/*.test.cjs
+      - name: Install pinned Playwright
+        run: npm install --no-save --no-package-lock --ignore-scripts playwright@1.62.1
+      - name: Install one browser
+        run: npx --no-install playwright install --with-deps "$QA_BROWSER"
+        env:
+          QA_BROWSER: ${{ matrix.browser }}
+      - name: Run isolated real-browser QA
+        run: node tests/browser-smoke.cjs
+        env:
+          QA_BROWSER: ${{ matrix.browser }}
