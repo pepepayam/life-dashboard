@@ -251,14 +251,14 @@ LD.fin = {
   },
 
   /* ---- سررسیدها و یادآورها ---- */
-  upcoming(days = 30, unit = 'all') {
+  upcoming(days = 30, unit = 'all', {includeVault = true} = {}) {
     const d = LD.state.data, today = LD.todayISO(), end = LD.addDays(today, days), out = [];
     const push = (date, kind, title, amount, link, sign, unitId) => { if (date && date <= end && (unit==='all'||unitId===unit||!unitId)) out.push({ date, kind, title, amount, link, overdue: date < today, sign }); };
     for (const c of d.cheques) if (c.status === 'pending') push(c.dueDate, 'چک', (c.direction === 'in' ? 'دریافت چک از ' : 'پرداخت چک به ') + this.personName(c.personId), c.amount, 'cheques', c.direction === 'in' ? 1 : -1,c.unitId);
     for (const l of d.loans) if (!l.closed) { const i = this.loanInfo(l); push(i.next, 'قسط', 'قسط ' + l.title, l.installment, 'debts', -1,l.unitId); }
     for (const x of d.debts) if (!x.settled && x.dueDate) push(x.dueDate, x.direction === 'receivable' ? 'طلب' : 'بدهی', this.personName(x.personId) + ' — ' + (x.desc || ''), x.amount, 'debts', x.direction === 'receivable' ? 1 : -1,x.unitId);
     for (const r of d.reminders) if (!r.done) push(this.nextReminder(r), 'یادآور', r.title, r.amount, 'reminders',null,r.unitId);
-    for (const v of d.vault) if (v.expiry) push(v.expiry, 'سررسید', v.title, v.amount, 'vault',null,v.unitId);
+    if(includeVault) for (const v of d.vault) if (v.expiry) push(v.expiry, 'سررسید', v.title, v.amount, 'vault',null,v.unitId);
     return out.sort((a, b) => a.date.localeCompare(b.date));
   },
   nextReminder(r) {

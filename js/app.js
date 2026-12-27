@@ -188,7 +188,7 @@ LD.app = (() => {
 
   /* ---------- پوسته ---------- */
   const NAV = [
-    ['نمای کلی', [['dashboard','داشبورد','home'],['reports','گزارش‌ها','report']]],
+    ['نمای کلی', [['dashboard','داشبورد','home'],['assistant','دستیار Pepe AI','bulb'],['reports','گزارش‌ها','report']]],
     ['امور مالی', [['transactions','تراکنش‌ها','list'],['accounts','حساب‌ها و دارایی','wallet'],['cheques','چک‌ها','cheque'],['debts','وام، طلب و بدهی','money']]],
     ['کسب‌وکار', [['coldstore','سردخانه','box'],['cafe','کافه','cup'],['projects','پروژه‌ها','project'],['ideas','ایده‌ها','bulb']]],
     ['اطلاعات و برنامه‌ریزی', [['vault','اطلاعات کاربردی','vault'],['reminders','یادآورها','bell'],['people','اشخاص','users']]],

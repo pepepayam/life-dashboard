@@ -37,7 +37,7 @@ const server=createPreview();
     assert.equal(await page.evaluate(()=>LD.db.list('transactions')[0].amount),123000);
     await page.evaluate(()=>LD.checkpoint());
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v6');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v7');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -75,6 +75,29 @@ const server=createPreview();
       await page.setViewportSize({width,height:844});
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'overflow at '+width);
     }
+    // Phase 7: open and use the assistant with the server still stopped.
+    await page.setViewportSize({width:390,height:844});
+    await page.getByRole('button',{name:'بیشتر',exact:true}).click();
+    await page.locator('#nav .nav-link[data-nav="assistant"]').click();
+    const question=page.getByLabel('سؤال از دستیار',{exact:true});
+    await question.waitFor();
+    const before=await page.evaluate(()=>JSON.stringify(LD.state.data));
+    await question.fill('وضعیت مالی من');
+    await page.getByRole('button',{name:'بررسی',exact:true}).click();
+    await page.locator('.pepe-result .pepe-metrics').waitFor();
+    assert.match(await page.locator('.pepe-result').innerText(),/۱۲۳[,٬]۰۰۰/);
+    for(const width of [320,390,768,1024,1440]){
+      await page.setViewportSize({width,height:844});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'assistant overflow at '+width);
+    }
+    await question.fill('تراکنش حذف کن');
+    await page.getByRole('button',{name:'بررسی',exact:true}).click();
+    assert.match(await page.locator('.pepe-result').innerText(),/فقط خواندنی/);
+    assert.equal(await page.evaluate(()=>JSON.stringify(LD.state.data)),before,'assistant must not mutate real state');
+    assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('تراکنش حذف کن')||JSON.stringify(sessionStorage).includes('تراکنش حذف کن')),false);
+    await page.getByRole('button',{name:'پاک کردن',exact:true}).click();
+    assert.equal(await question.inputValue(),'');
+    console.log(engine+' assistant read-only analysis successful offline');
     assert.equal(errors.length,0,errors.join('\n'));
     console.log(engine+' browser smoke passed (desktop, mobile widths, form, report, offline; synthetic only).');
     await context.close();
