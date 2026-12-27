@@ -36,7 +36,7 @@
             { label: 'واحد', get: (r) => r.u.name }, { label: 'درآمد', num: true, get: (r) => LD.money(r.income) }, { label: 'هزینه', num: true, get: (r) => LD.money(r.expense) },
             { label: 'سود', num: true, get: (r) => h('span.amt.' + (r.net >= 0 ? 'pos' : 'neg'), LD.money(r.net)) }, { label: 'سهم از درآمد کل', num: true, get: (r) => p.income ? LD.pct(r.income / p.income) : '—' },
           ], footer: { 'واحد': 'جمع', 'درآمد': LD.money(p.income), 'هزینه': LD.money(p.expense), 'سود': LD.money(p.net) } })) : null,
-          months.length > 1 ? sec('روند ماهانه', chartBox((b) => { const m = F.monthly({ from, to, unitId: unit }, months); LD.chart.bars(b, { labels: m.map((x) => x.label), series: [{ name: 'درآمد', values: m.map((x) => x.income), color: 'var(--s1)' }, { name: 'هزینه', values: m.map((x) => x.expense), color: 'var(--s2)' }] }); })) : null,
+          months.length > 1 ? sec('روند ماهانه', chartBox((b) => { const m = F.monthly({ from, to, unitId: unit }, months); LD.chart.bars(b, { recent:true, labels: m.map((x) => x.label), series: [{ name: 'درآمد', values: m.map((x) => x.income), color: 'var(--s1)' }, { name: 'هزینه', values: m.map((x) => x.expense), color: 'var(--s2)' }] }); })) : null,
           h('div.grid2',
             sec('درآمد به تفکیک دسته', catTable(inc, p.income)),
             sec('هزینه به تفکیک دسته', catTable(exp, p.expense))));
@@ -50,7 +50,7 @@
         const cash = F.accountsTotal(unit);
         return h('div',
           h('div.kpis.sm', ui.kpi('موجودی فعلی حساب‌ها', LD.money(cash)), ui.kpi('میانگین جریان عادی (۳ ماه کامل قبل)', LD.money(avgNet), null, avgNet >= 0 ? 'good' : 'bad')),
-          sec('۶ ماه گذشته', chartBox((b) => LD.chart.bars(b, { labels: past.map((x) => x.label), series: [{ name: 'خالص ماهانه', values: past.map((x) => x.net), color: 'var(--s1)' }] })),
+          sec('۶ ماه گذشته', chartBox((b) => LD.chart.bars(b, { recent:true, labels: past.map((x) => x.label), series: [{ name: 'خالص ماهانه', values: past.map((x) => x.net), color: 'var(--s1)' }] })),
             ui.table({ rows: past, cols: [{ label: 'ماه', get: (x) => x.label }, { label: 'ورودی', num: true, get: (x) => LD.money(x.income) }, { label: 'خروجی', num: true, get: (x) => LD.money(x.expense) }, { label: 'خالص', num: true, get: (x) => h('span.amt.' + (x.net >= 0 ? 'pos' : 'neg'), LD.money(x.net)) }] })),
           sec('پیش‌بینی ۳ ماه آینده', ui.table({ rows: fut, cols: [
             { label: 'ماه', get: (x) => x.label }, { label: 'روند عادی', num: true, get: (x) => LD.money(x.base) },
@@ -269,10 +269,11 @@
       h('div.kpis.sm', ui.kpi(cfg.type ? 'جمع' : 'خالص', LD.money(total)), ui.kpi('تعداد تراکنش', LD.fmt(rows.length)), ui.kpi('میانگین هر مورد', LD.money(rows.length ? total / rows.length : 0))),
       cfg.chart !== 'none' && groups.length ? chartBox((b) => {
         const pos = groups.map((g) => ({ label: g.label, value: Math.abs(g.value) }));
-        if (cfg.chart === 'line') LD.chart.line(b, { labels: groups.map((g) => g.label), series: [{ name: label, values: groups.map((g) => g.value), color: 'var(--s1)' }] });
-        else if (cfg.chart === 'bars') LD.chart.bars(b, { labels: groups.map((g) => g.label.slice(0, 12)), series: [{ name: label, values: groups.map((g) => g.value), color: 'var(--s1)' }] });
-        else if (cfg.chart === 'donut') LD.chart.donut(b, { items: pos });
-        else LD.chart.hbars(b, { items: pos, max: 15 });
+        const unit=cfg.measure==='count'?'مورد':'تومان', format=fmtV, recent=cfg.group==='month';
+        if (cfg.chart === 'line') LD.chart.line(b, { unit,format,recent, labels: groups.map((g) => g.label), series: [{ name: label, values: groups.map((g) => g.value), color: 'var(--s1)' }] });
+        else if (cfg.chart === 'bars') LD.chart.bars(b, { unit,format,recent, labels: groups.map((g) => g.label.slice(0, 12)), series: [{ name: label, values: groups.map((g) => g.value), color: 'var(--s1)' }] });
+        else if (cfg.chart === 'donut') LD.chart.donut(b, { items: pos,unit,format });
+        else LD.chart.hbars(b, { items: pos, max: 15, unit,format });
       }) : null,
       ui.table({ rows: groups, cols: [{ label, get: (g) => g.label }, { label: 'تعداد', num: true, get: (g) => LD.fmt(g.n) }, { label: cfg.measure === 'count' ? 'تعداد' : cfg.measure === 'avg' ? 'میانگین' : 'مبلغ', num: true, get: (g) => fmtV(g.value) }, { label: 'سهم', num: true, get: (g) => total && cfg.measure !== 'count' ? LD.pct(g.sum / total) : '—' }], footer: { [label]: 'جمع', 'تعداد': LD.fmt(rows.length) } }),
       rows.length && rows.length <= 300 ? h('details.r-details', h('summary', 'ریز تراکنش‌ها (' + LD.faNum(rows.length) + ')'), ui.table({ rows: rows.sort((a, b) => a.date.localeCompare(b.date)), cols: [{ label: 'تاریخ', get: (x) => J.fmt(x.date) }, { label: 'شرح', get: (x) => x.desc || F.catName(x.categoryId) }, { label: 'واحد', get: (x) => F.unitName(x.unitId) }, { label: 'مبلغ', num: true, get: (x) => (x.type === 'expense' ? '−' : '') + LD.money(x.amount) }] })) : null);

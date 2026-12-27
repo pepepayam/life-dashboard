@@ -240,11 +240,32 @@ LD.ui = (() => {
   }
 
   /* form({title, fields, value, onSave(val), onDelete, extra}) */
-  function form({ title, fields, value = {}, onSave, onDelete, extra, wide }) {
+  function form({ title, fields, value = {}, onSave, onDelete, extra, wide, steps }) {
     const val = JSON.parse(JSON.stringify(value));
     fields.forEach((f) => { if (val[f.k] === undefined && f.def !== undefined) val[f.k] = typeof f.def === 'function' ? f.def(val) : f.def; });
     const box = h('div.form-grid');
     const els = {};
+    // A single live form: step navigation never recreates inputs or persists drafts.
+    const grouped=Array.isArray(steps)&&steps.length>1&&fields.every(f=>steps.filter(g=>g.keys.includes(f.k)).length===1);
+    let staged=grouped&&window.innerWidth<=520, step=0, extraBox;
+    const stepOf=f=>grouped?steps.findIndex(g=>g.keys.includes(f.k)):0;
+    const progress=h('p.form-progress',{'aria-live':'polite'});
+    const mode=h('button.btn.sm',{type:'button',onclick:()=>{if(saving)return;staged=!staged;showStep();}});
+    const previous=h('button.btn',{type:'button',onclick:()=>{if(!saving&&step>0){step--;showStep(true);}}},'مرحله قبل');
+    const next=h('button.btn.primary',{type:'button',onclick:()=>{if(!saving&&validateFields(fields.filter(f=>stepOf(f)===step))&&step<steps.length-1){step++;showStep(true);}}},'مرحله بعد');
+    const stepsHead=h('div.form-steps',progress,mode);
+    const stepControls=h('div.step-controls',previous,next);
+    const showStep=(scroll=false)=>{
+      if(!grouped)return;
+      for(const f of fields)els[f.k].hidden=staged&&stepOf(f)!==step;
+      progress.textContent=staged?'مرحله '+LD.faNum(step+1)+' از '+LD.faNum(steps.length)+' · '+steps[step].title:'همه فیلدها';
+      mode.textContent=staged?'نمای همه فیلدها':'نمای مرحله‌ای';
+      previous.hidden=!staged||step===0;
+      next.hidden=!staged||step===steps.length-1;
+      stepControls.hidden=!staged||(previous.hidden&&next.hidden);
+      if(extraBox)extraBox.hidden=staged&&step!==steps.length-1;
+      if(scroll){closeDatePicker();if(box.parentElement)box.parentElement.scrollTop=0;progress.setAttribute('tabindex','-1');progress.focus({preventScroll:true});}
+    };
     const refresh = (changedKey) => {
       fields.forEach((f) => {
         const el = els[f.k];
@@ -258,20 +279,24 @@ LD.ui = (() => {
     const err = h('p.err.form-error', { role:'alert' });
     let m, saving = false;
     const invalid = (f, text) => {
+      if(staged){step=stepOf(f);showStep();}
       err.textContent=text; const el=els[f.k], input=el._input;
       input.setAttribute('aria-invalid','true'); el.scrollIntoView({block:'nearest'});
       input.focus({preventScroll:true});
     };
-    const save = async () => {
-      if (saving) return;
+    const validateFields = (list) => {
       err.textContent='';
-      for (const f of fields) {
+      for (const f of list) {
         const input=els[f.k]._input; input.removeAttribute('aria-invalid');
         if (f.show && !f.show(val)) continue;
-        if (input.classList.contains('invalid') || (['number','money'].includes(f.type) && val[f.k] !== '' && val[f.k]!=null && !Number.isFinite(Number(val[f.k])))) { invalid(f,'«'+f.label+'» معتبر نیست'); return; }
-        if (f.required && (val[f.k] === undefined || val[f.k] === '' || val[f.k] === null)) { invalid(f,'«' + f.label + '» را وارد کنید'); return; }
-        const nested=input.querySelector('.invalid'); if(nested){ err.textContent='مقدار نامعتبر در «'+f.label+'»'; nested.focus(); return; }
+        if (input.classList.contains('invalid') || (['number','money'].includes(f.type) && val[f.k] !== '' && val[f.k]!=null && !Number.isFinite(Number(val[f.k])))) { invalid(f,'«'+f.label+'» معتبر نیست'); return false; }
+        if (f.required && (val[f.k] === undefined || val[f.k] === '' || val[f.k] === null)) { invalid(f,'«' + f.label + '» را وارد کنید'); return false; }
+        const nested=input.querySelector('.invalid'); if(nested){ invalid(f,'مقدار نامعتبر در «'+f.label+'»'); nested.focus(); return false; }
       }
+      return true;
+    };
+    const save = async () => {
+      if (saving || !validateFields(fields)) return;
       saving=true; m.setBusy(true); saveBtn.disabled=true; saveBtn.textContent='در حال ثبت…';
       try { const r=await onSave(val); if(r!==false) m.close(true); }
       catch(e){ err.textContent=e.message || 'ثبت ناموفق بود'; }
@@ -279,12 +304,14 @@ LD.ui = (() => {
     };
     const saveBtn=h('button.btn.primary',{type:'button',onclick:save},'ذخیره');
     box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save(); });
-    m = modal({
-      title, wide, dismissOutside:false, body: [box, extra ? extra(val, (key, value) => {
+    extraBox=extra?h('div.form-extra',extra(val, (key, value) => {
         const input=els[key]?._input;
         if(!input || !fields.some(f=>f.k===key && ['number','money'].includes(f.type))) return false;
         input.value=LD.fmt(value,8); input.dispatchEvent(new Event('input', {bubbles:true})); return true;
-      }) : null, err],
+      })):null;
+    showStep();
+    m = modal({
+      title, wide, dismissOutside:false, body: [grouped?stepsHead:null, box, extraBox, err, grouped?stepControls:null],
       actions: [
         onDelete ? h('button.btn.danger.ghost', { onclick: async () => { if (saving) return; if (await confirm('این مورد حذف شود؟', 'حذف')) { if (await onDelete(val) !== false) m.close(); } } }, 'حذف') : null,
         h('span.spacer'),

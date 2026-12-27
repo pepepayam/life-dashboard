@@ -241,7 +241,7 @@ LD.app = (() => {
     bb.append(
       h('a',{href:'#/dashboard','data-nav':'dashboard'},ui.icon('home'),h('span','خانه')),
       h('a',{href:'#/transactions','data-nav':'transactions'},ui.icon('list'),h('span','تراکنش')),
-      h('button.fab',{'aria-label':'ثبت سریع',onclick:quickAdd},ui.icon('plus',26)),
+      h('button.fab',{'aria-label':'ثبت سریع',onclick:quickAdd},ui.icon('plus',23),h('span','ثبت')),
       h('a',{href:'#/reports','data-nav':'reports'},ui.icon('report'),h('span','گزارش')),
       h('button',{'data-menu-toggle':'true','aria-controls':'nav','aria-expanded':'false',onclick:openMenu},ui.icon('menu'),h('span','بیشتر')));
     document.getElementById('scrim').onclick=()=>closeMenu();

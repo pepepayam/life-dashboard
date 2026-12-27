@@ -18,6 +18,7 @@
   };
   const lotPage = LD.crud({
     col: 'csLots', title: 'محموله', single: 'محموله (ورود به سردخانه)',
+    steps:[{title:'مشتری و محصول',keys:['personId','code','partition','product','variety','room']},{title:'مقدار و تاریخ',keys:['cartons','weightKg','inDate','outDate']},{title:'کرایه و قرارداد',keys:['billing','basis','rate','seasonRate','seasonDailyRate','note']}],
     defaults: () => ({ inDate: LD.todayISO(), basis: 'kg', billing: 'monthly', rate: LD.state.data.settings.csDefaultRate || '' }),
     fields: () => [
       { k: 'personId', label: 'مشتری (کد — نام)', type: 'ref', ref: 'people', filter: (p) => p.role === 'customer', optLabel: (p) => (p.code ? p.code + ' — ' : '') + p.name, required: true, half: true },
@@ -137,7 +138,7 @@
       const t = J.toJalali(LD.todayISO()), [mf, mt] = J.monthRange(t.jy, t.jm);
       const p = F.pnl({ from: mf, to: mt, unitId: 'coldstore' });
       el.append(
-        h('div.toolbar', h('div.seg', [['stock', 'موجودی فعلی'], ['all', 'همه محموله‌ها'], ['customers', 'مشتریان و مطالبات']].map(([k, l]) => h('button' + (tab === k ? '.on' : ''), { onclick: () => { sessionStorage.setItem('ld.cstab', k); LD.router.refresh(); } }, l))),
+        h('div.toolbar.coldstore-toolbar', h('div.seg', [['stock', 'موجودی فعلی'], ['all', 'همه محموله‌ها'], ['customers', 'مشتریان و مطالبات']].map(([k, l]) => h('button' + (tab === k ? '.on' : ''), { onclick: () => { sessionStorage.setItem('ld.cstab', k); LD.router.refresh(); } }, l))),
           h('span.spacer'), h('button.btn', { onclick: importReport }, ui.icon('list', 16), ' ورود آمار نرم‌افزار سردخانه'),
           h('button.btn', { onclick: () => roomSettings() }, 'اتاق‌ها و نرخ پیش‌فرض'),
           h('button.btn', { onclick: () => tariffSettings() }, 'تعرفه‌های سالانه'),
@@ -163,7 +164,7 @@
         })) : h('p.muted', 'هنوز محموله‌ای در انبار نیست. اتاق‌ها را از «اتاق‌ها و نرخ پیش‌فرض» تعریف کنید.')));
         const prodBox = h('div');
         el.append(ui.card('موجودی به تفکیک محصول (کیلوگرم)', prodBox));
-        requestAnimationFrame(() => LD.chart.hbars(prodBox, { items: Object.entries(LD.groupBy(active, (l) => l.product)).map(([k, a]) => ({ label: k, value: LD.sum(a, (l) => l.weightKg) })), color: 'var(--s3)' }));
+        requestAnimationFrame(() => LD.chart.hbars(prodBox, { items: Object.entries(LD.groupBy(active, (l) => l.product)).map(([k, a]) => ({ label: k, value: LD.sum(a, (l) => l.weightKg) })), color: 'var(--s3)', format:(n)=>LD.fmt(n,3)+' کیلوگرم', unit:'کیلوگرم' }));
         el.append(ui.card('محموله‌های در انبار', lotTable(active)));
       } else if (tab === 'all') {
         el.append(ui.card('همه محموله‌ها', lotTable(lots.slice().sort((a, b) => b.inDate.localeCompare(a.inDate)))));
@@ -294,6 +295,8 @@
   /* ================= کافه ================= */
   const salePage = LD.crud({
     col: 'cafeSales', title: 'فروش روزانه', single: 'فروش روزانه',
+    steps:[{title:'فروش و تاریخ',keys:['date','customers','cash','card','online']},{title:'حساب و یادداشت',keys:['accountId','note']}],
+    extra:v=>{const total=h('p.hint-box');const upd=()=>{total.textContent='جمع فروش: '+LD.money(F.saleTotal(v))+' تومان';};upd();setTimeout(()=>total.closest('.modal')?.addEventListener('input',upd),0);return total;},
     defaults: () => ({ date: LD.todayISO(), accountId: LD.state.data.settings.cafeAccountId }),
     fields: () => [
       { k: 'date', label: 'تاریخ', type: 'date', required: true, half: true },
@@ -320,7 +323,7 @@
       const food = LD.sum(p.exp.filter((x) => F.catName(x.categoryId) === 'مواد اولیه'), (x) => x.amount);
       const custs = LD.sum(sales, (s) => s.customers);
       const buyCat = LD.db.list('categories').find((c) => c.unitId === 'cafe' && c.name === 'مواد اولیه');
-      el.append(h('div.toolbar', LD.periodSelect(st, (v) => { sessionStorage.setItem('ld.cafep', v); LD.router.refresh(); }), h('span.spacer'),
+      el.append(h('div.toolbar.cafe-toolbar', LD.periodSelect(st, (v) => { sessionStorage.setItem('ld.cafep', v); LD.router.refresh(); }), h('span.spacer'),
         h('button.btn', { onclick: () => LD.pages.transactions.edit({ type: 'expense', unitId: 'cafe', categoryId: buyCat && buyCat.id }) }, '+ خرید / هزینه'),
         h('button.btn.primary', { onclick: () => salePage.edit() }, ui.icon('plus', 16), ' فروش امروز')),
         h('div.kpis.sm',
@@ -340,7 +343,7 @@
       ] })));
       requestAnimationFrame(() => {
         const asc = daily.slice(-31);
-        LD.chart.bars(c1, { labels: asc.map((s) => LD.faNum(J.toJalali(s.date).jd)), series: [{ name: 'فروش', values: asc.map(saleTotal), color: 'var(--s3)' }] });
+        LD.chart.bars(c1, { recent:true, labels: asc.map((s) => LD.faNum(J.toJalali(s.date).jd)), series: [{ name: 'فروش', values: asc.map(saleTotal), color: 'var(--s3)' }] });
         const order = ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه'];
         const byW = LD.groupBy(daily, (s) => J.weekday(s.date));
         LD.chart.bars(c2, { labels: order, series: [{ name: 'میانگین', values: order.map((d) => byW[d] ? LD.sum(byW[d], saleTotal) / byW[d].length : 0), color: 'var(--s3)' }] });

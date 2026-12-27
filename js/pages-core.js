@@ -39,7 +39,7 @@ LD.pages = LD.router.pages;
         rec = clean(rec);
         const isNew = !rec.id || !LD.db.get(o.col, rec.id);
         ui.form({
-          title: (isNew ? 'افزودن ' : 'ویرایش ') + o.single, fields: o.fields(), wide: o.wide,
+          title: (isNew ? 'افزودن ' : 'ویرایش ') + o.single, fields: o.fields(), wide: o.wide, steps: o.steps,
           value: Object.assign({}, o.defaults ? o.defaults() : {}, rec),
           onSave: (v) => {
             if (o.validate) { const e = o.validate(v); if (e) { LD.toast(e, 'warn'); return false; } }
@@ -89,7 +89,7 @@ LD.pages = LD.router.pages;
       el.append(
         h('div.dashboard-heading',
           h('div',h('h2','نمای کلی '+(unit==='all'?'زندگی و کسب‌وکارها':F.unitName(unit))),h('p.muted',J.weekday(LD.todayISO())+'، '+J.fmt(LD.todayISO(),true))),
-          h('div.btn-row',h('button.btn',{onclick:()=>LD.voice.quickVoice()},ui.icon('mic',16),' ثبت صوتی'),h('button.btn.primary',{onclick:()=>LD.app.quickAdd()},ui.icon('plus',18),'ثبت سریع'))),
+          h('div.btn-row',h('button.btn',{onclick:()=>LD.voice.quickVoice()},ui.icon('mic',16),' ثبت صوتی'),h('button.btn.primary.dashboard-quick',{onclick:()=>LD.app.quickAdd()},ui.icon('plus',18),'ثبت سریع'))),
         h('div.dashboard-filter',ui.unitSel(unit,LD.setUnit)),
         h('div.dashboard-summary',
           h('section.balance-card',
@@ -107,7 +107,8 @@ LD.pages = LD.router.pages;
           h('button.quick-action',{onclick:()=>LD.pages.transactions.edit({type:'income'})},ui.icon('wallet'),h('span','ثبت درآمد')),
           h('button.quick-action',{onclick:()=>LD.pages.transactions.edit({type:'transfer'})},ui.icon('sync'),h('span','انتقال وجه')),
           h('a.quick-action',{href:'#/debts'},ui.icon('cheque'),h('span','اقساط و بدهی')),
-          h('a.quick-action',{href:'#/reports'},ui.icon('report'),h('span','گزارش‌ها'))));
+          h('a.quick-action',{href:'#/reports'},ui.icon('report'),h('span','گزارش‌ها'))),
+        h('div.mobile-business-links',h('a',{href:'#/coldstore'},ui.icon('box'),h('span','سردخانه')),h('a',{href:'#/cafe'},ui.icon('cup'),h('span','کافه'))));
 
       const issues=F.audit(); if(issues.length)el.append(h('details.audit-panel',h('summary',LD.faNum(issues.length)+' مورد نیازمند تطبیق مالی'),h('ul',issues.map(x=>h('li',x)))));
       const grid=h('div.dashboard-grid'); el.append(grid);
@@ -137,7 +138,7 @@ LD.pages = LD.router.pages;
 
       requestAnimationFrame(() => {
         const m = F.monthly({ unitId: unit });
-        LD.chart.bars(trend, { labels: m.map((x) => x.label), series: [{ name: 'درآمد', values: m.map((x) => x.income), color: 'var(--s1)' }, { name: 'هزینه', values: m.map((x) => x.expense), color: 'var(--s2)' }] });
+        LD.chart.bars(trend, { recent:true, labels: m.map((x) => x.label), series: [{ name: 'درآمد', values: m.map((x) => x.income), color: 'var(--s1)' }, { name: 'هزینه', values: m.map((x) => x.expense), color: 'var(--s2)' }] });
         const byCat = LD.groupBy(cur.exp, (x) => x.categoryId || '');
         LD.chart.hbars(cat, { items: Object.entries(byCat).map(([k, arr]) => ({ label: F.catName(k), value: LD.sum(arr, (x) => x.amount) })), color: 'var(--s2)' });
       });
@@ -160,7 +161,7 @@ LD.pages = LD.router.pages;
     { k: 'desc', label: 'شرح', type: 'text' },
     { k: 'tags', label: 'برچسب‌ها', type: 'tags' },
   ];
-  const txPage = LD.crud({ col: 'transactions', title: 'تراکنش‌ها', single: 'تراکنش', fields: txFields, defaults: () => ({ type: 'expense', date: LD.todayISO(), unitId: LD.unit() === 'all' ? 'personal' : LD.unit() }) });
+  const txPage = LD.crud({ col: 'transactions', title: 'تراکنش‌ها', single: 'تراکنش', fields: txFields, steps:[{title:'مبلغ و تاریخ',keys:['type','amount','date','unitId']},{title:'حساب و دسته',keys:['categoryId','accountId','accountAmount','toAccountId','toAmount']},{title:'جزئیات اختیاری',keys:['projectId','personId','desc','tags']}], defaults: () => ({ type: 'expense', date: LD.todayISO(), unitId: LD.unit() === 'all' ? 'personal' : LD.unit() }) });
   txPage.render = (el) => {
     const st = JSON.parse(LD.viewState.get('ld.txf') || '{"period":"month","type":"","q":""}');
     const save = () => LD.viewState.set('ld.txf', JSON.stringify(st));

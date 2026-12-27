@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v10-apple-tariffs-2');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v11-mobile-first');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -85,6 +85,17 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     console.log(engine+' encrypted data recovered while server is stopped');
     await page.setViewportSize({width:390,height:844});
     await page.locator('#bottombar').waitFor();
+    await page.locator('.mobile-bars').first().waitFor();
+    assert.equal(await page.locator('.desktop-bars').first().isVisible(),false);
+    assert.equal(await page.locator('.mobile-business-links').isVisible(),true);
+    const mobileChart=page.locator('.mobile-bars').first();
+    const toggle=mobileChart.locator('.mobile-bar-toggle');
+    await toggle.click();
+    await mobileChart.locator('.mobile-bar-older').waitFor();
+    assert.equal(await mobileChart.locator('.mobile-bar-group:visible').count(),12);
+    await toggle.click();
+    assert.equal(await mobileChart.locator('.mobile-bar-group:visible').count(),6);
+    assert.equal(await page.locator('#bottombar .fab').evaluate(e=>e.getBoundingClientRect().height>=44),true);
     await page.getByRole('button',{name:'بیشتر',exact:true}).click();
     await page.locator('#nav .nav-link[data-nav="reports"]').click();
     await page.getByRole('combobox',{name:'انتخاب گزارش'}).waitFor();
@@ -150,6 +161,8 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     console.log(engine+' global offline search, filter, direct record, privacy and mobile widths validated');
     // Create a seasonal coldstore contract through the existing offline form.
     const pid=await page.evaluate(()=>LD.db.put('people',{name:'مشتری دوره‌ای ساختگی',role:'customer',code:'999'}));
+    await page.setViewportSize({width:390,height:844});
+    await page.getByRole('button',{name:'بیشتر',exact:true}).click();
     await page.locator('#nav .nav-link[data-nav="coldstore"]').click();
     const fld=k=>page.locator('[data-k="'+k+'"]');
     // Configure synthetic annual rates through the private settings form while offline.
@@ -163,10 +176,20 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.getByRole('button',{name:/ورود محموله/}).click();
     await fld('personId').locator('select').selectOption(pid);
     await fld('product').locator('input').fill('سیب آزمایشی');
+    assert.equal(await fld('weightKg').isVisible(),false);
+    await page.getByRole('button',{name:'مرحله بعد',exact:true}).click();
+    await fld('weightKg').waitFor();
     await fld('weightKg').locator('input').fill('۱۰۰');
     await fld('cartons').locator('input').fill('۱۰');
     await fld('inDate').locator('input').fill('۱۴۰۴/۱۲/۲۰');
     await fld('outDate').locator('input').fill('۱۴۰۵/۰۱/۰۳');
+    await page.getByRole('button',{name:'مرحله قبل',exact:true}).click();
+    await fld('product').waitFor();assert.equal(await fld('product').locator('input').inputValue(),'سیب آزمایشی');
+    await page.getByRole('button',{name:'مرحله بعد',exact:true}).click();
+    await fld('weightKg').waitFor();
+    assert.equal(await fld('weightKg').locator('input').inputValue(),'۱۰۰');
+    await page.getByRole('button',{name:'مرحله بعد',exact:true}).click();
+    await fld('billing').waitFor();
     await fld('billing').locator('select').selectOption('seasonal');
     await fld('basis').locator('select').selectOption('kg');
     const grade1=page.getByRole('button',{name:/سیب درجه ۱ —/});
@@ -191,6 +214,22 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.getByText('کرایه دوره: ۸۰۰,۰۰۰ تومان؛ ۳ روز اضافه: ۱۵,۰۰۰ تومان؛ جمع: ۸۱۵,۰۰۰ تومان',{exact:true}).waitFor();
     await page.evaluate(()=>LD.checkpoint());
     console.log(engine+' seasonal tariff form, Nowruz split, exact daily fee and offline save validated');
+    // Mobile café: switch staged/all view without losing values, save in offline mode.
+    await page.getByRole('button',{name:'بیشتر',exact:true}).click();
+    await page.locator('#nav .nav-link[data-nav="cafe"]').click();
+    await page.getByRole('button',{name:/فروش امروز/}).click();
+    await fld('cash').locator('input').fill('۱۲۵۰۰');
+    await fld('card').locator('input').fill('۳۷۵۰۰');
+    assert.equal(await fld('note').isVisible(),false);
+    await page.getByRole('button',{name:'نمای همه فیلدها',exact:true}).click();
+    await fld('note').waitFor();assert.equal(await fld('cash').locator('input').inputValue(),'۱۲۵۰۰');
+    await fld('note').locator('input').fill('تست آفلاین موبایل');
+    await page.getByRole('button',{name:'ذخیره',exact:true}).click();
+    await page.locator('.modal-back').waitFor({state:'detached'});
+    assert.equal(await page.evaluate(()=>LD.fin.saleTotal(LD.db.list('cafeSales')[0])),50000);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    console.log(engine+' mobile chart values, touch targets, staged coldstore and cafe forms validated');
+
 
 
     assert.equal(errors.length,0,errors.join('\n'));

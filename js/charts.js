@@ -36,9 +36,33 @@ LD.chart = (() => {
     }
   };
 
+  // Mobile chart: common scale, exact values, no hovering or horizontal swipe required.
+  // All periods remain available; only the initial view is shortened.
+  function mobileBars(labels, series, {format,unit,recent}) {
+    const max=Math.max(1,...series.flatMap(s=>s.values.map(v=>Math.abs(Number(v)||0))));
+    const rows=labels.map((label,i)=>h('div.mobile-bar-group',
+      h('b.mobile-bar-label',label),
+      series.map((s,j)=>{
+        const v=Number(s.values[i])||0;
+        return h('div.mobile-bar-row',h('span.mobile-bar-name',s.name),
+          h('b.mobile-bar-value'+(v<0?'.negative':''),format(v)+' '+unit),
+          h('div.mobile-bar-track',{'aria-hidden':'true'},h('span',{style:{width:(Math.abs(v)/max*100)+'%',background:s.color||S(j)}})));
+      })));
+    const olderCount=Math.max(0,rows.length-6);
+    const older=h('div.mobile-bar-older',{hidden:true},recent?rows.slice(0,olderCount):rows.slice(6));
+    const more=h('button.btn.sm.mobile-bar-toggle',{type:'button','aria-expanded':'false',onclick:()=>{
+      older.hidden=!older.hidden;
+      more.setAttribute('aria-expanded',String(!older.hidden));
+      more.textContent=older.hidden?'نمایش '+LD.faNum(olderCount)+' مورد دیگر':'پنهان کردن موارد دیگر';
+    }},'نمایش '+LD.faNum(olderCount)+' مورد دیگر');
+    const shown=recent?rows.slice(olderCount):rows.slice(0,6);
+    return h('div.mobile-bars',recent&&olderCount?more:null,recent&&olderCount?older:null,shown,!recent&&olderCount?more:null,!recent&&olderCount?older:null);
+  }
+
   /* میله‌ای گروهی (پشتیبانی از مقدار منفی) */
-  function bars(el, { labels, series, height = 240 }) {
+  function bars(el, { labels, series, height = 240, format=LD.money, unit='تومان', recent=false }) {
     el.innerHTML = '';
+    if (!labels.length) { el.append(h('p.muted','داده‌ای برای نمایش نیست')); return; }
     const W = Math.max(320, el.clientWidth || 640), H = height, L = 64, R = 12, T = 10, B = 28;
     const all = series.flatMap((s) => s.values);
     const max = niceMax(Math.max(0, ...all)), min = Math.min(0, ...all) < 0 ? -niceMax(-Math.min(...all)) : 0;
@@ -52,17 +76,18 @@ LD.chart = (() => {
       series.forEach((s, j) => {
         const v = s.values[i] || 0, y0 = y(0), y1 = y(v);
         const r = svgEl('rect', { x: gx + j * (bw + 2), y: Math.min(y0, y1), width: bw, height: Math.max(1, Math.abs(y1 - y0)), rx: Math.min(4, bw / 2), fill: s.color || S(j), class: 'mark' });
-        bindTip(r, `<b>${LD.esc(lab)}</b><br>${LD.esc(s.name)}: ${LD.money(v)} تومان`);
+        bindTip(r, `<b>${LD.esc(lab)}</b><br>${LD.esc(s.name)}: ${LD.esc(format(v))} ${LD.esc(unit)}`);
         svg.appendChild(r);
       });
       if ((labels.length - 1 - i) % step === 0) svg.appendChild(svgEl('text', { x: L + gw * i + gw / 2, y: H - 8, 'text-anchor': 'middle', class: 'tick' }, lab));
     });
-    el.append(legend(series) || '', h('div.chart-wrap', svg));
+    el.append(legend(series) || '', h('div.chart-wrap.desktop-bars', svg), mobileBars(labels,series,{format,unit,recent}));
   }
 
   /* خطی با crosshair */
-  function line(el, { labels, series, height = 240 }) {
+  function line(el, { labels, series, height = 240, format=LD.money, unit='تومان', recent=false }) {
     el.innerHTML = '';
+    if (!labels.length) { el.append(h('p.muted','داده‌ای برای نمایش نیست')); return; }
     const W = Math.max(320, el.clientWidth || 640), H = height, L = 64, R = 12, T = 10, B = 28;
     const all = series.flatMap((s) => s.values);
     const max = niceMax(Math.max(0, ...all)), min = Math.min(0, ...all) < 0 ? -niceMax(-Math.min(...all)) : 0;
@@ -84,29 +109,29 @@ LD.chart = (() => {
       const i = Math.max(0, Math.min(labels.length - 1, Math.round((lp.x - L) / ((W - L - R) / Math.max(1, labels.length - 1)))));
       cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.style.display = '';
       dots.forEach((d, j) => { d.setAttribute('cx', x(i)); d.setAttribute('cy', y(series[j].values[i] || 0)); d.style.display = ''; });
-      showTip(e, `<b>${LD.esc(labels[i])}</b>` + series.map((s, j) => `<br><i style="background:${s.color || S(j)}"></i>${LD.esc(s.name)}: ${LD.money(s.values[i] || 0)}`).join(''));
+      showTip(e, `<b>${LD.esc(labels[i])}</b>` + series.map((s, j) => `<br><i style="background:${s.color || S(j)}"></i>${LD.esc(s.name)}: ${LD.esc(format(s.values[i] || 0))} ${LD.esc(unit)}`).join(''));
     };
     hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move);
     hit.addEventListener('pointerleave', () => { hideTip(); cross.style.display = 'none'; dots.forEach((d) => (d.style.display = 'none')); });
-    el.append(legend(series) || '', h('div.chart-wrap', svg));
+    el.append(legend(series) || '', h('div.chart-wrap', svg), mobileBars(labels,series,{format,unit,recent}));
   }
 
   /* میله افقی برای تفکیک دسته‌ها (خواناتر از دونات برای تعداد زیاد) */
-  function hbars(el, { items, color, max: maxN = 10 }) {
+  function hbars(el, { items, color, max: maxN = 10, format=(n)=>LD.money(n,true), unit='تومان' }) {
     el.innerHTML = '';
     let list = items.filter((x) => x.value > 0).sort((a, b) => b.value - a.value);
     if (list.length > maxN) { const rest = list.slice(maxN - 1); list = list.slice(0, maxN - 1).concat([{ label: 'سایر', value: LD.sum(rest, (x) => x.value) }]); }
     const total = LD.sum(list, (x) => x.value), max = list[0] ? list[0].value : 1;
     if (!list.length) { el.append(h('p.muted', 'داده‌ای برای نمایش نیست')); return; }
     el.append(h('div.hbars', list.map((x) => {
-      const row = h('div.hbar-row', h('span.hbar-label', x.label), h('span.hbar-track', h('span.hbar-fill', { style: { width: (x.value / max * 100) + '%', background: x.color || color || S(0) } })), h('span.hbar-val', LD.money(x.value, true), h('small', ' ' + LD.pct(x.value / total))));
-      bindTip(row, `<b>${LD.esc(x.label)}</b><br>${LD.money(x.value)} تومان — ${LD.pct(x.value / total)}`);
+      const row = h('div.hbar-row', h('span.hbar-label', x.label), h('span.hbar-track', h('span.hbar-fill', { style: { width: (x.value / max * 100) + '%', background: x.color || color || S(0) } })), h('span.hbar-val', format(x.value), h('small', ' ' + LD.pct(x.value / total))));
+      bindTip(row, `<b>${LD.esc(x.label)}</b><br>${LD.fmt(x.value,3)} ${LD.esc(unit)} — ${LD.pct(x.value / total)}`);
       return row;
     })));
   }
 
   /* دونات برای سهم (حداکثر ۶ برش + سایر) */
-  function donut(el, { items, center, size = 200 }) {
+  function donut(el, { items, center, size = 200, format=LD.money, unit='تومان' }) {
     el.innerHTML = '';
     let list = items.filter((x) => x.value > 0).sort((a, b) => b.value - a.value);
     if (list.length > 6) { const rest = list.slice(5); list = list.slice(0, 5).concat([{ label: 'سایر', value: LD.sum(rest, (x) => x.value), color: 'var(--muted)' }]); }
@@ -121,7 +146,7 @@ LD.chart = (() => {
       const d = list.length === 1 ? `M ${cx - R} ${cy} A ${R} ${R} 0 1 1 ${cx + R} ${cy} A ${R} ${R} 0 1 1 ${cx - R} ${cy} M ${cx - r} ${cy} A ${r} ${r} 0 1 0 ${cx + r} ${cy} A ${r} ${r} 0 1 0 ${cx - r} ${cy}`
         : `M ${p(R, a0)} A ${R} ${R} 0 ${large} 1 ${p(R, a1)} L ${p(r, a1)} A ${r} ${r} 0 ${large} 0 ${p(r, a0)} Z`;
       const path = svgEl('path', { d, fill: x.color || S(i), 'fill-rule': 'evenodd', class: 'mark' });
-      bindTip(path, `<b>${LD.esc(x.label)}</b><br>${LD.money(x.value)} تومان — ${LD.pct(x.value / total)}`);
+      bindTip(path, `<b>${LD.esc(x.label)}</b><br>${LD.esc(format(x.value))} ${LD.esc(unit)} — ${LD.pct(x.value / total)}`);
       svg.appendChild(path);
       a0 = a1 + (list.length > 1 ? 0.02 : 0);
     });

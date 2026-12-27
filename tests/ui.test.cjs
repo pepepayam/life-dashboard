@@ -5,7 +5,7 @@ const source=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8');
 function fixture(){
   let document;
   class Node {
-    constructor(tag='text',text=''){this.tagName=tag;this.children=[];this.attrs={};this.events={};this.style={};this.dataset={};this.value='';this.disabled=false;this.checked=false;this.tabIndex=['button','input','select','textarea','a'].includes(tag)?0:-1;this._text=text;const classes=new Set();this.classList={add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,v)=>{v=v??!classes.has(x);if(v)classes.add(x);else classes.delete(x);return v;}};}
+    constructor(tag='text',text=''){this.tagName=tag;this.children=[];this.attrs={};this.events={};this.style={};this.dataset={};this.value='';this.disabled=false;this.hidden=false;this.checked=false;this.tabIndex=['button','input','select','textarea','a'].includes(tag)?0:-1;this._text=text;const classes=new Set();this.classList={add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,v)=>{v=v??!classes.has(x);if(v)classes.add(x);else classes.delete(x);return v;}};}
     get isConnected(){return this===document.body||!!this.parentElement?.isConnected;}
     get textContent(){return this._text+this.children.map(x=>x.textContent).join('');} set textContent(v){this.replaceChildren();this._text=String(v);}
     set innerHTML(v){this.replaceChildren();this._text=String(v);} get innerHTML(){return this.textContent;}
@@ -37,7 +37,7 @@ function fixture(){
   const find=(selector,root=document.body)=>root.querySelector(selector);
   const field=(m,k)=>m.box.querySelectorAll('.field').find(x=>x.dataset.k===k)._input;
   const press=(m,text)=>m.box.querySelectorAll('button').find(b=>b.textContent===text).click();
-  return {LD,document,find,field,press,Node,storage};
+  return {LD,document,find,field,press,Node,storage,load:f=>vm.runInContext(source('js/'+f+'.js'),c)};
 }
 test('real form builder opens select/reference fields, preserves archived selection, resets dependent reference',async()=>{
   const {LD,field,press}=fixture(); const d=LD.state.data;d.accounts.push({id:'archive',name:'Archived',archived:true});
@@ -94,7 +94,7 @@ test('transaction pagination makes more than 500 existing records accessible',as
 });
 test('asset paths and PWA RTL and offline cache preserved, responsive overrides screen-only',()=>{
   const html=source('index.html'),css=source('styles.css'),sw=source('sw.js'),manifest=JSON.parse(source('manifest.webmanifest'));
-  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v10-apple-tariffs-2/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
+  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v11-mobile-first/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
 });
 test('dashboard and built-in report routes render using production UI with synthetic data',()=>{
   const {LD,Node}=fixture();
@@ -105,4 +105,38 @@ test('dashboard and built-in report routes render using production UI with synth
   for(const id of Object.keys(LD.reports.REPORTS)){
     const node=new Node('div');LD.pages.reports.render(node,[id]);assert.ok(node.querySelector('.paper'));assert.equal(node.querySelector('.err'),null,id);
   }
+});
+
+test('mobile step form preserves drafts, validates each step and reveals invalid hidden fields on save',async()=>{
+  const {LD,field,press,document}=fixture();let saved;
+  const m=LD.ui.form({title:'آزمون مرحله‌ای',fields:[{k:'name',label:'نام',required:true},{k:'amount',label:'مبلغ',type:'money',required:true}],steps:[{title:'مشخصات',keys:['name']},{title:'مبلغ',keys:['amount']}],onSave:v=>saved=v});
+  const name=field(m,'name'),amount=field(m,'amount');
+  assert.equal(amount.closest('.field').hidden,true);
+  await press(m,'مرحله بعد');assert.equal(document.activeElement,name);assert.equal(amount.closest('.field').hidden,true);
+  name.value='ساختگی';await name.fire('input');await press(m,'مرحله بعد');
+  assert.equal(amount.closest('.field').hidden,false);assert.equal(name.closest('.field').hidden,true);
+  amount.value='۵۰۰۰';await amount.fire('input');await press(m,'مرحله قبل');
+  assert.equal(name.value,'ساختگی');assert.equal(amount.value,'۵۰۰۰');
+  name.value='';await name.fire('input');await press(m,'نمای همه فیلدها');
+  assert.equal(amount.closest('.field').hidden,false);await press(m,'نمای مرحله‌ای');
+  await press(m,'ذخیره');assert.equal(saved,undefined);assert.equal(document.activeElement,name);
+  name.value='نمونه';await name.fire('input');await press(m,'ذخیره');assert.equal(saved.amount,5000);assert.equal(saved.name,'نمونه');
+});
+test('mobile bars preserve all periods, signed exact values, and expand older periods without changing data',async()=>{
+  const {LD,load,Node}=fixture();load('charts');const root=new Node('div');root.clientWidth=320;
+  const labels=Array.from({length:9},(_,i)=>'دوره '+i),values=[-1250,0,100,200,300,400,500,600,700];
+  LD.chart.bars(root,{recent:true,labels,series:[{name:'جریان',values}]});
+  assert.ok(root.querySelector('.desktop-bars'));const older=root.querySelector('.mobile-bar-older');
+  assert.equal(root.querySelectorAll('.mobile-bar-group').length,9);
+  assert.equal(older.querySelectorAll('.mobile-bar-group').length,3);assert.match(older.textContent,/۱,۲۵۰/);
+  const toggle=root.querySelector('.mobile-bar-toggle');await toggle.click();assert.equal(older.hidden,false);assert.equal(toggle.getAttribute('aria-expanded'),'true');
+  await toggle.click();assert.equal(older.hidden,true);assert.equal(values[0],-1250);
+});
+test('mobile chart count and coldstore weight display correct units instead of toman',()=>{
+  const {LD,load,Node}=fixture();load('charts');
+  const count=new Node('div');LD.chart.bars(count,{labels:['نمونه'],series:[{name:'تعداد',values:[7]}],format:n=>LD.fmt(n),unit:'مورد'});
+  assert.match(count.querySelector('.mobile-bars').textContent,/۷ مورد/);
+  assert.doesNotMatch(count.querySelector('.mobile-bars').textContent,/تومان/);
+  const weight=new Node('div');LD.chart.hbars(weight,{items:[{label:'سیب',value:1234.125}],format:n=>LD.fmt(n,3)+' کیلوگرم',unit:'کیلوگرم'});
+  assert.match(weight.textContent,/۱,۲۳۴\.۱۲۵ کیلوگرم/);assert.doesNotMatch(weight.textContent,/تومان/);
 });
