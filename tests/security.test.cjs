@@ -136,7 +136,7 @@ test('confirmation OK resolves true and cancellation resolves false; password is
   const dialogs=[];
   const node=(sel,attrs={},...children)=>({sel,attrs,children, value:'',addEventListener(){},setAttribute(){},appendChild(){},remove(){},querySelector(){return null;}});
   const h=(sel,...args)=>{const attr=args[0] && typeof args[0]==='object' && !Array.isArray(args[0]) && !args[0].sel ? args.shift():{};return node(sel,attr,...args);};
-  const document={createElementNS:(_,tag)=>node(tag),body:{appendChild:n=>dialogs.push(n)},addEventListener(){}};
+  const document={createElementNS:(_,tag)=>node(tag),body:{appendChild:n=>dialogs.push(n),classList:{toggle(){}}},getElementById(){return null;},addEventListener(){}};
   const c=context({document,window:{addEventListener(){},innerWidth:0}});
   c.LD.h=h;c.LD.chart={hideTip(){}};
   const {ui}=load(c,'js/ui.js');

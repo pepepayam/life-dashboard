@@ -29,7 +29,7 @@
     extra: (v) => {
       const out = h('p.hint-box');
       const upd = () => { const f = F.lotFee(v); out.textContent = v.stockOnly ? 'این رکورد صرفاً موجودی آماری است؛ کرایه از روی گزارش خلاصه قابل محاسبه نیست.' : v.inDate ? `مدت: ${LD.faNum(f.days)} روز — کرایه تا ${v.outDate ? 'خروج' : 'امروز'}: ${LD.money(f.fee)} تومان` : ''; };
-      upd(); setTimeout(() => out.closest('.modal').addEventListener('input', upd), 0); setTimeout(() => out.closest('.modal').addEventListener('click', () => setTimeout(upd, 50)), 0);
+      upd(); setTimeout(() => out.closest('.modal')?.addEventListener('input', upd), 0); setTimeout(() => out.closest('.modal')?.addEventListener('click', () => setTimeout(upd, 50)), 0);
       return out;
     },
   });
@@ -406,7 +406,7 @@
       { k: 'link', label: 'لینک / منبع', inputType: 'url', voice: false },
       { k: 'tags', label: 'برچسب‌ها', type: 'tags' },
     ],
-    extra: (v) => v.id && LD.db.get('ideas', v.id) && !v.projectId ? h('button.btn.sm', { type: 'button', onclick: (e) => { e.target.closest('.modal-back').remove(); toProject(LD.db.get('ideas', v.id)); } }, '⇦ تبدیل این ایده به پروژه') : (v.projectId ? h('a.link', { href: '#/projects/' + v.projectId, onclick: () => document.querySelector('.modal-back').remove() }, 'مشاهده پروژه ←') : null),
+    extra: (v) => v.id && LD.db.get('ideas', v.id) && !v.projectId ? h('button.btn.sm', { type: 'button', onclick: (e) => { ui.closeModal(); toProject(LD.db.get('ideas', v.id)); } }, '⇦ تبدیل این ایده به پروژه') : (v.projectId ? h('a.link', { href: '#/projects/' + v.projectId, onclick: () => ui.closeModal() }, 'مشاهده پروژه ←') : null),
   });
 
   function kanban(el, ideas) {

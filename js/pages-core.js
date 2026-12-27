@@ -87,31 +87,42 @@ LD.pages = LD.router.pages;
       const bs = unit === 'all' ? F.balanceSheet() : null;
 
       el.append(
-        h('div.toolbar', ui.unitSel(unit, LD.setUnit), h('span.spacer'),
-          h('button.btn', { onclick: () => LD.voice.quickVoice() }, ui.icon('mic', 16), ' ثبت صوتی'),
-          h('button.btn.primary', { onclick: () => LD.pages.transactions.edit({ unitId: unit === 'all' ? 'personal' : unit }) }, ui.icon('plus', 16), ' تراکنش')),
-        h('div.kpis',
-          ui.kpi('موجودی نقد و حساب‌ها', LD.money(F.accountsTotal(unit), true), 'تومان'),
-          ui.kpi('درآمد ' + J.MONTHS[t.jm - 1], LD.money(cur.income, true), dl(cur.income, prev.income)),
-          ui.kpi('هزینه ' + J.MONTHS[t.jm - 1], LD.money(cur.expense, true), dl(cur.expense, prev.expense)),
-          ui.kpi('سود خالص ماه', LD.money(cur.net, true), dl(cur.net, prev.net), cur.net >= 0 ? 'good' : 'bad'),
-          bs ? ui.kpi('ارزش خالص (دارایی − بدهی)', LD.money(bs.net, true), 'دارایی ' + LD.money(bs.totalA, true) + ' / بدهی ' + LD.money(bs.totalL, true)) : null));
+        h('div.dashboard-heading',
+          h('div',h('h2','نمای کلی '+(unit==='all'?'زندگی و کسب‌وکارها':F.unitName(unit))),h('p.muted',J.weekday(LD.todayISO())+'، '+J.fmt(LD.todayISO(),true))),
+          h('div.btn-row',h('button.btn',{onclick:()=>LD.voice.quickVoice()},ui.icon('mic',16),' ثبت صوتی'),h('button.btn.primary',{onclick:()=>LD.app.quickAdd()},ui.icon('plus',18),'ثبت سریع'))),
+        h('div.dashboard-filter',ui.unitSel(unit,LD.setUnit)),
+        h('div.dashboard-summary',
+          h('section.balance-card',
+            h('span.balance-label',ui.icon('wallet',20),'موجودی نقد و حساب‌ها'),
+            h('strong.balance-value',{title:LD.money(F.accountsTotal(unit))+' تومان'},LD.money(F.accountsTotal(unit),true)),
+            h('span.balance-currency','تومان'),
+            h('a.balance-link',{href:'#/accounts'},'مشاهده حساب‌ها و دارایی‌ها')),
+          h('div.dashboard-kpis',
+            ui.kpi('درآمد '+J.MONTHS[t.jm-1],LD.money(cur.income,true)+' تومان',dl(cur.income,prev.income)),
+            ui.kpi('هزینه '+J.MONTHS[t.jm-1],LD.money(cur.expense,true)+' تومان',dl(cur.expense,prev.expense)),
+            ui.kpi('خالص جریان ماه',LD.money(cur.net,true)+' تومان',dl(cur.net,prev.net),cur.net>=0?'good':'bad'),
+            bs?ui.kpi('ارزش خالص',LD.money(bs.net,true)+' تومان','دارایی '+LD.money(bs.totalA,true)+' / بدهی '+LD.money(bs.totalL,true)):null)),
+        h('div.dashboard-actions',
+          h('button.quick-action',{onclick:()=>LD.pages.transactions.edit({type:'expense'})},ui.icon('money'),h('span','ثبت هزینه')),
+          h('button.quick-action',{onclick:()=>LD.pages.transactions.edit({type:'income'})},ui.icon('wallet'),h('span','ثبت درآمد')),
+          h('button.quick-action',{onclick:()=>LD.pages.transactions.edit({type:'transfer'})},ui.icon('sync'),h('span','انتقال وجه')),
+          h('a.quick-action',{href:'#/debts'},ui.icon('cheque'),h('span','اقساط و بدهی')),
+          h('a.quick-action',{href:'#/reports'},ui.icon('report'),h('span','گزارش‌ها'))));
 
-      const issues = F.audit(); if (issues.length) el.append(ui.card('موارد نیازمند تطبیق مالی', h('ul', issues.map(x => h('li', x)))));
-      const grid = h('div.grid2');
-      el.append(grid);
-      const trend = h('div');
-      grid.append(ui.card('روند ۱۲ ماه اخیر', trend));
-      const up = F.upcoming(30).filter((x) => unit === 'all' || true);
-      grid.append(ui.card('سررسیدها و یادآورهای ۳۰ روز آینده', up.length ? h('ul.agenda', up.slice(0, 12).map((x) => h('li' + (x.overdue ? '.overdue' : ''), { onclick: () => LD.router.go(x.link) },
-        h('span.ag-date', J.fmt(x.date)), ui.badge(x.kind, x.overdue ? 'bad' : ''), h('span.ag-title', x.title), x.amount ? h('span.amt.' + (x.sign > 0 ? 'pos' : x.sign < 0 ? 'neg' : 'neu'), LD.money(x.amount, true)) : null))) : h('p.muted', 'موردی در ۳۰ روز آینده نیست 👌')));
+      const issues=F.audit(); if(issues.length)el.append(h('details.audit-panel',h('summary',LD.faNum(issues.length)+' مورد نیازمند تطبیق مالی'),h('ul',issues.map(x=>h('li',x)))));
+      const grid=h('div.dashboard-grid'); el.append(grid);
+      const trend=h('div');
+      grid.append(ui.card('روند ۱۲ ماه اخیر',trend,h('a.link',{href:'#/reports/pnl'},'گزارش سود و زیان')));
+      const up=F.upcoming(30,unit);
+      grid.append(ui.card('سررسیدهای ۳۰ روز آینده',up.length?h('ul.agenda',up.slice(0,12).map(x=>h('li'+(x.overdue?'.overdue':''),h('a.agenda-link',{href:'#/'+x.link},
+        h('span.ag-date',J.fmt(x.date)),h('div.ag-info',h('span.ag-title',x.title),ui.badge(x.kind,x.overdue?'bad':'')),x.amount?h('span.amt.'+(x.sign>0?'pos':x.sign<0?'neg':'neu'),LD.money(x.amount,true)):null)))):h('p.muted','موردی در ۳۰ روز آینده نیست.'),h('a.link',{href:'#/reports/obligations'},'همه سررسیدها')));
 
       if (unit === 'all') {
         const uc = h('div.unit-cards');
         for (const u of LD.db.list('units')) {
           const p = F.pnl({ from: mf, to: mt, unitId: u.id });
           const m6 = F.monthly({ unitId: u.id }, J.lastMonths(6));
-          uc.append(h('div.unit-card', { onclick: () => LD.setUnit(u.id), style: { borderTopColor: ui.unitColor(u.id) } },
+          uc.append(h('button.unit-card', { type:'button', onclick: () => LD.setUnit(u.id), style: { borderTopColor: ui.unitColor(u.id) } },
             h('b', u.name), h('span.muted.small', 'سود این ماه'), h('span.amt.big.' + (p.net >= 0 ? 'pos' : 'neg'), LD.money(p.net, true)),
             h('span.small', 'درآمد ' + LD.money(p.income, true) + ' · هزینه ' + LD.money(p.expense, true)),
             LD.chart.spark(m6.map((x) => x.net), ui.unitColor(u.id))));
@@ -154,15 +165,17 @@ LD.pages = LD.router.pages;
     const st = JSON.parse(sessionStorage.getItem('ld.txf') || '{"period":"month","type":"","q":""}');
     const save = () => sessionStorage.setItem('ld.txf', JSON.stringify(st));
     const listBox = h('div');
-    const q = h('input.search', { type: 'search', placeholder: 'جستجو در شرح و برچسب…', value: st.q });
+    let currentPage=0; const pageSize=50;
+    const q = h('input.search', { type: 'search', placeholder: 'جستجو در شرح و برچسب…', 'aria-label':'جستجوی تراکنش', value: st.q });
     const draw = () => {
       const [from, to] = LD.periodRange(st.period);
       const rows = F.filter(F.flows(), { from, to, unitId: LD.unit(), type: st.type, q: st.q }).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
       const inc = LD.sum(rows.filter((x) => x.type === 'income'), (x) => x.amount), exp = LD.sum(rows.filter((x) => x.type === 'expense'), (x) => x.amount);
       listBox.innerHTML = '';
       listBox.append(h('div.kpis.sm', ui.kpi('درآمد', LD.money(inc, true)), ui.kpi('هزینه', LD.money(exp, true)), ui.kpi('خالص', LD.money(inc - exp, true), null, inc - exp >= 0 ? 'good' : 'bad'), ui.kpi('تعداد', LD.fmt(rows.length))));
+      const pageCount=Math.max(1,Math.ceil(rows.length/pageSize)); currentPage=Math.min(currentPage,pageCount-1);
       listBox.append(ui.table({
-        rows: rows.slice(0, 500),
+        rows: rows.slice(currentPage*pageSize,(currentPage+1)*pageSize),
         cols: [
           { label: 'تاریخ', get: (x) => J.fmt(x.date) },
           { label: 'شرح', get: (x) => h('span', x.desc || F.catName(x.categoryId), x.src !== 'tx' ? ui.badge(x.src === 'cafe' ? 'فروش کافه' : 'چک') : null, x.projectId ? ui.badge(F.projectName(x.projectId)) : null) },
@@ -173,12 +186,15 @@ LD.pages = LD.router.pages;
         ],
         onRow: (x) => x.src === 'cafe' ? LD.pages.cafe.editSale(LD.db.get('cafeSales', x.id)) : x.src === 'cheque' ? LD.pages.cheques.edit(LD.db.get('cheques', x.id)) : txPage.edit(LD.db.get('transactions', x.id)),
       }));
-      if (rows.length > 500) listBox.append(h('p.muted.small', '۵۰۰ مورد اول نمایش داده شد؛ برای بقیه فیلتر کنید.'));
+      if(rows.length>pageSize)listBox.append(h('nav.pagination',{'aria-label':'صفحه‌بندی تراکنش‌ها'},
+        h('button.btn',{disabled:currentPage===0,onclick:()=>{currentPage--;draw();}},'قبلی'),
+        h('span',{role:'status'},LD.faNum(currentPage+1)+' از '+LD.faNum(pageCount)),
+        h('button.btn',{disabled:currentPage===pageCount-1,onclick:()=>{currentPage++;draw();}},'بعدی')));
     };
-    q.addEventListener('input', LD.debounce(() => { st.q = q.value; save(); draw(); }, 250));
+    q.addEventListener('input', LD.debounce(() => { st.q = q.value; currentPage=0; save(); draw(); }, 250));
     el.append(h('div.toolbar', ui.unitSel(LD.unit(), LD.setUnit)),
-      h('div.toolbar', LD.periodSelect(st.period, (v) => { st.period = v; save(); draw(); }),
-        h('select', { onchange: (e) => { st.type = e.target.value; save(); draw(); } }, [['', 'همه انواع'], ['income', 'درآمد'], ['expense', 'هزینه'], ['transfer', 'انتقال']].map(([k, l]) => h('option', { value: k, selected: st.type === k }, l))),
+      h('div.toolbar', LD.periodSelect(st.period, (v) => { st.period = v; currentPage=0; save(); draw(); }),
+        h('select', { onchange: (e) => { st.type = e.target.value; currentPage=0; save(); draw(); } }, [['', 'همه انواع'], ['income', 'درآمد'], ['expense', 'هزینه'], ['transfer', 'انتقال']].map(([k, l]) => h('option', { value: k, selected: st.type === k }, l))),
         q, h('span.spacer'),
         h('button.btn', { onclick: () => LD.voice.quickVoice() }, ui.icon('mic', 16), ' صوتی'),
         h('button.btn.primary', { onclick: () => txPage.edit() }, ui.icon('plus', 16), ' تراکنش')),

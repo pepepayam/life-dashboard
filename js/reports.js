@@ -215,13 +215,14 @@
   }
 
   function builder(el, cfg, onRun) {
-    const set = (k, v) => { cfg[k] = v; onRun(); };
+    const set = (k, v) => { cfg[k] = v;
+      if (['unit','type'].includes(k) && cfg.categoryId) { const c=LD.db.get('categories',cfg.categoryId); if(!c || (cfg.unit&&cfg.unit!=='all'&&c.unitId!==cfg.unit)||(cfg.type&&c.type!==cfg.type))cfg.categoryId=''; }
+      onRun(); };
     const sel = (k, opts, label) => h('label.mini', h('span', label), h('select', { onchange: (e) => set(k, e.target.value) }, opts.map(([v, l]) => h('option', { value: v, selected: String(cfg[k] || '') === String(v) }, l))));
     const qIn = h('input', { type: 'text', placeholder: 'سؤال خود را بنویسید یا بگویید؛ مثلاً: هزینه برق سردخانه امسال ماهانه', value: cfg.title && cfg.custom ? cfg.title : '' });
     const ask = () => { if (!qIn.value.trim()) return; Object.assign(cfg, parseQuestion(qIn.value, cfg), { custom: true }); onRun(true); };
     qIn.addEventListener('keydown', (e) => e.key === 'Enter' && ask());
-    const fromIn = h('input.date-input', { type: 'text', value: cfg.from ? J.fmt(cfg.from) : '', placeholder: 'از' }), toIn = h('input.date-input', { type: 'text', value: cfg.to ? J.fmt(cfg.to) : '', placeholder: 'تا' });
-    [[fromIn, 'from'], [toIn, 'to']].forEach(([inp, k]) => { inp.addEventListener('focus', () => ui.datePicker(inp, (iso) => set(k, iso))); inp.addEventListener('change', () => { const iso = J.parse(inp.value); if (iso) set(k, iso); }); });
+    const dates=()=>dateRangeInputs(cfg,()=>onRun(false));
     el.append(h('div.ask', h('div.inp.has-mic', qIn, LD.voice.micButton(qIn)), h('button.btn.primary', { onclick: ask }, 'پاسخ بده')),
       h('div.builder',
         sel('type', [['', 'همه'], ['income', 'درآمد'], ['expense', 'هزینه']], 'نوع'),
@@ -230,14 +231,28 @@
         sel('projectId', [['', 'همه'], ...LD.db.list('projects').map((p) => [p.id, p.name])], 'پروژه'),
         sel('personId', [['', 'همه'], ...LD.db.list('people').map((p) => [p.id, p.name])], 'شخص'),
         sel('period', [...LD.periods().map(([k, l]) => [k, l]), ['custom', 'بازه دلخواه']], 'بازه'),
-        cfg.period === 'custom' ? h('label.mini.dp-wrap', h('span', 'از / تا'), h('div.row2', fromIn, toIn)) : null,
+        cfg.period === 'custom' ? dates() : null,
         sel('group', Object.entries(DIMS).map(([k, v]) => [k, v[0]]), 'گروه‌بندی'),
         sel('measure', [['sum', 'جمع مبلغ'], ['count', 'تعداد'], ['avg', 'میانگین']], 'معیار'),
         sel('chart', [['hbar', 'میله افقی'], ['bars', 'میله‌ای'], ['line', 'خطی'], ['donut', 'دونات'], ['none', 'بدون نمودار']], 'نمودار')));
   }
 
+  function dateRangeInputs(cfg,onChange) {
+    const make=(key,label)=>{
+      const input=h('input.date-input',{type:'text',inputMode:'numeric','aria-label':label,value:cfg[key]?J.fmt(cfg[key]):'',placeholder:'۱۴۰۵/۰۱/۰۱'});
+      const set=iso=>{cfg[key]=iso;input.classList.remove('invalid');onChange();};
+      input.addEventListener('change',()=>{const iso=J.parse(input.value);if(!iso&&input.value.trim()){input.classList.add('invalid');cfg[key]='';onChange();}else set(iso||'');});
+      return h('div.mini',h('span',label),h('div.inp.has-calendar',input,h('button.icon-btn.calendar-btn',{type:'button','aria-label':'انتخاب '+label,onclick:()=>ui.datePicker(input,set)},ui.icon('calendar',18))));
+    };
+    return h('div.report-dates',make('from','از تاریخ'),make('to','تا تاریخ'));
+  }
+  function validateRange(from,to) {
+    if(!F.validDate(from)||!F.validDate(to))throw new Error('برای بازه دلخواه، هر دو تاریخ معتبر را وارد کنید.');
+    if(from>to)throw new Error('تاریخ شروع نباید بعد از تاریخ پایان باشد.');
+    return [from,to];
+  }
   function runCustom(cfg) {
-    const [pf, pt] = cfg.period === 'custom' ? [cfg.from, cfg.to] : LD.periodRange(cfg.period || 'year');
+    const [pf, pt] = cfg.period === 'custom' ? validateRange(cfg.from,cfg.to) : LD.periodRange(cfg.period || 'year');
     const rows = F.filter(F.flows(), { from: pf, to: pt, unitId: cfg.unit, type: cfg.type, categoryId: cfg.categoryId, projectId: cfg.projectId, personId: cfg.personId }).filter((x) => cfg.type || x.type !== 'transfer');
     const [label, fn] = DIMS[cfg.group || 'category'];
     let groups = Object.entries(LD.groupBy(rows, fn)).map(([k, a]) => ({ k, n: a.length, sum: LD.sum(a, (x) => x.type === 'expense' && !cfg.type ? -x.amount : x.amount) }));
@@ -267,7 +282,8 @@
   LD.pages.reports = {
     title: 'گزارش‌ها و تحلیل‌ها',
     render(el, params) {
-      const id = params[0] || sessionStorage.getItem('ld.rep') || 'pnl';
+      const requested=params[0] || sessionStorage.getItem('ld.rep') || 'pnl';
+      const id=Object.hasOwn(REPORTS,requested)||requested==='custom'||requested.startsWith('s:')&&LD.db.get('reports',requested.slice(2))?requested:'pnl';
       sessionStorage.setItem('ld.rep', id);
       const st = JSON.parse(sessionStorage.getItem('ld.repst') || '{"period":"month"}');
       const saved = LD.db.list('reports');
@@ -275,9 +291,12 @@
         Object.entries(REPORTS).map(([k, r]) => h('a.rep-link' + (k === id ? '.on' : ''), { href: '#/reports/' + k }, h('b', r.title), h('span', r.desc))),
         h('a.rep-link' + (id === 'custom' ? '.on' : ''), { href: '#/reports/custom' }, h('b', '❓ سؤال بپرس / گزارش‌ساز'), h('span', 'هر سؤالی درباره درآمد و هزینه‌ها')),
         saved.map((s) => h('a.rep-link.saved' + (id === 's:' + s.id ? '.on' : ''), { href: '#/reports/s:' + s.id }, h('b', '★ ' + s.name), h('span', 'گزارش ذخیره‌شده'))));
+      const picker=h('label.mobile-report-picker.no-print',h('span.lbl','نوع گزارش'),h('select',{'aria-label':'انتخاب گزارش',onchange:e=>LD.router.go('reports/'+e.target.value)},[
+        ...Object.entries(REPORTS).map(([k,r])=>[k,r.title]),['custom','گزارش‌ساز سفارشی'],...saved.map(s=>['s:'+s.id,s.name])
+      ].map(([k,label])=>h('option',{value:k,selected:k===id},label))));
       const paper = h('div.paper');
       const area = h('div.rep-area');
-      el.append(h('div.rep-layout', nav, area));
+      el.append(picker,h('div.rep-layout', nav, area));
 
       if (id === 'custom' || id.startsWith('s:')) {
         const sv = id.startsWith('s:') ? LD.db.get('reports', id.slice(2)) : null;
@@ -300,7 +319,9 @@
       const R = REPORTS[id] || REPORTS.pnl;
       const save = () => sessionStorage.setItem('ld.repst', JSON.stringify(st));
       const draw = () => {
-        const [from, to] = st.period === 'custom' ? [st.from, st.to] : LD.periodRange(st.period);
+        let from,to;
+        try { [from,to]=R.period&&st.period==='custom'?validateRange(st.from,st.to):LD.periodRange(st.period); }
+        catch(e){paper.replaceChildren(h('h2',R.title),h('p.err',{role:'alert'},e.message));return;}
         const unit = R.noUnit ? 'all' : (st.unit || 'all');
         paper.innerHTML = '';
         const sub = [R.period ? (from ? J.fmt(from, true) + ' تا ' + J.fmt(to, true) : 'کل دوره') : 'وضعیت در ' + J.fmt(LD.todayISO(), true), !R.noUnit ? (unit === 'all' ? 'همه واحدها' : F.unitName(unit)) : null].filter(Boolean).join(' — ');
@@ -308,14 +329,16 @@
         const issues = F.audit(); if (issues.length) paper.append(h('p.warn', issues.join(' — ')));
         try { paper.append(R.run({ from, to, unit })); } catch (e) { console.error(e); paper.append(h('p.err', 'خطا: ' + e.message)); }
       };
-      const tools = h('div.toolbar.no-print',
-        R.period ? LD.periodSelect(st.period, (v) => { st.period = v; save(); draw(); }) : null,
+      const datesBox=h('div.no-print');
+      const drawDates=()=>{datesBox.replaceChildren();if(R.period&&st.period==='custom')datesBox.append(dateRangeInputs(st,()=>{save();draw();}));};
+      const tools = h('div.toolbar.report-toolbar.no-print',
+        R.period ? h('select',{'aria-label':'بازه گزارش',onchange:e=>{st.period=e.target.value;save();drawDates();draw();}},[...LD.periods().map(([k,l])=>[k,l]),['custom','بازه دلخواه']].map(([k,l])=>h('option',{value:k,selected:st.period===k},l))) : null,
         !R.noUnit ? h('select', { onchange: (e) => { st.unit = e.target.value; save(); draw(); } }, [['all', 'همه واحدها'], ...LD.db.list('units').map((u) => [u.id, u.name])].map(([k, l]) => h('option', { value: k, selected: (st.unit || 'all') === k }, l))) : null,
         h('span.spacer'),
         h('button.btn.primary', { onclick: () => LD.printNode(paper, R.title) }, ui.icon('print', 16), ' چاپ / ذخیره PDF'));
-      area.append(tools, paper);
-      draw();
+      area.append(tools, datesBox, paper);
+      drawDates(); draw();
     },
   };
-  LD.reports = { REPORTS, parseQuestion, runCustom, monthsBetween };
+  LD.reports = { REPORTS, parseQuestion, runCustom, monthsBetween, validateRange };
 })();

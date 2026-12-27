@@ -23,6 +23,7 @@ LD.ui = (() => {
     asset: 'M12 2l3 7h7l-5.5 4.5L18 21l-6-4-6 4 1.5-7.5L2 9h7z',
     bell: 'M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0',
     project: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
+    calendar: 'M3 5h18v16H3zM7 3v4M17 3v4M3 11h18',
     lock: 'M5 11h14v10H5zM8 11V7a4 4 0 018 0v4',
     sync: 'M21 12a9 9 0 01-15 6.7L3 16M3 12a9 9 0 0115-6.7L21 8M21 3v5h-5M3 21v-5h5',
     print: 'M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6z',
@@ -42,20 +43,52 @@ LD.ui = (() => {
 
   /* ---- مودال ---- */
   const modalStack = [];
-  function modal({ title, body, actions = [], wide = false, onClose }) {
-    const box = h('div.modal' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true' },
-      h('div.modal-head', h('h3', title), h('button.icon-btn', { 'aria-label': 'بستن', onclick: () => close() }, icon('x'))),
+  let modalSeq = 0;
+  function updateModalLayers() {
+    const active = modalStack.at(-1);
+    for (const back of modalStack) { back.inert = back !== active; back.setAttribute('aria-hidden', String(back !== active)); }
+    for (const id of ['app','gate']) { const el = document.getElementById(id); if (el) el.inert = !!active; }
+    document.body.classList.toggle('modal-open', !!active);
+  }
+  function modal({ title, body, actions = [], wide = false, onClose, dismissOutside = true }) {
+    const previous = document.activeElement, titleId = 'dialog-title-' + (++modalSeq);
+    const box = h('div.modal' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId, tabIndex: -1 },
+      h('div.modal-head', h('h3', { id: titleId }, title), h('button.icon-btn', { type:'button', 'aria-label': 'بستن', onclick: () => close() }, icon('x'))),
       h('div.modal-body', body),
       actions.length ? h('div.modal-foot', actions) : null);
     const back = h('div.modal-back', box);
-    back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+    let busy = false;
+    back.addEventListener('mousedown', (e) => { if (dismissOutside && e.target === back) close(); });
     document.body.appendChild(back);
-    modalStack.push(back);
-    setTimeout(() => { const f = box.querySelector('input:not([type=hidden]),select,textarea'); if (f && window.innerWidth > 700) f.focus(); }, 30);
-    function close() { const i = modalStack.indexOf(back); if (i < 0) return; back.remove(); modalStack.splice(i, 1); LD.chart.hideTip(); onClose && onClose(); }
-    return { close, box };
+    modalStack.push(back); updateModalLayers();
+    setTimeout(() => {
+      if (modalStack.at(-1) !== back) return;
+      const f = window.innerWidth > 700 && box.querySelector('input:not([type=hidden]),select,textarea');
+      (f || box).focus({preventScroll:true});
+    }, 30);
+    function close(force=false) {
+      if (busy && !force) return;
+      const i = modalStack.indexOf(back); if (i < 0) return;
+      closeDatePicker(); back.remove(); modalStack.splice(i, 1); updateModalLayers();
+      LD.chart.hideTip(); if (previous?.isConnected) previous.focus({preventScroll:true});
+      else (modalStack.at(-1)?.querySelector('.modal') || document.getElementById('main'))?.focus({preventScroll:true});
+      onClose && onClose();
+    }
+    return { close, box, setBusy(value) { busy=value; box.setAttribute('aria-busy',String(value)); } };
   }
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && modalStack.length) modalStack[modalStack.length - 1].querySelector('.modal-head button').click(); });
+  document.addEventListener('keydown', (e) => {
+    const active = modalStack.at(-1);
+    if (!active) { if(e.key==='Escape'&&activePicker){e.preventDefault();closeDatePicker();} return; }
+    if (e.key === 'Escape') { e.preventDefault(); if (activePicker) closeDatePicker(); else active.querySelector('.modal-head button').click(); return; }
+    if (e.key === 'Tab') {
+      const box=active.querySelector('.modal');
+      const items=[...box.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')].filter(x=>!x.disabled&&x.tabIndex>=0&&x.getClientRects().length);
+      const first=items[0], last=items.at(-1);
+      if (!first) { e.preventDefault(); box.focus(); }
+      else if (e.shiftKey && (document.activeElement===first || !items.includes(document.activeElement))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (document.activeElement===last || !items.includes(document.activeElement))) { e.preventDefault(); first.focus(); }
+    }
+  });
 
   const confirm = (msg, okLabel = 'تأیید', danger = true) => new Promise((res) => {
     let m; const done = (v) => { res(v); m.close(); };
@@ -82,32 +115,36 @@ LD.ui = (() => {
   });
 
   /* ---- تقویم شمسی بازشو ---- */
+  let activePicker = null;
+  function closeDatePicker() { if(activePicker) { activePicker.remove(); activePicker=null; } }
+  document.addEventListener('mousedown',e=>{ if(activePicker && !activePicker.contains(e.target) && !activePicker.parentElement?.contains(e.target)) closeDatePicker(); },true);
   function datePicker(input, onPick) {
+    if (activePicker?.parentElement === input.parentElement) return;
+    closeDatePicker();
     const cur = LD.J.parse(input.value) || LD.todayISO();
     let { jy, jm } = LD.J.toJalali(cur);
-    const pop = h('div.datepop');
+    const pop = h('div.datepop', { role:'group', 'aria-label':'تقویم شمسی' });
     const draw = () => {
       pop.innerHTML = '';
       const first = LD.J.toISO(jy, jm, 1), wd = (new Date(first + 'T12:00:00').getDay() + 1) % 7; // شنبه = 0
       const today = LD.todayISO(), sel = LD.J.parse(input.value);
       pop.append(
         h('div.dp-head',
-          h('button.icon-btn', { type: 'button', onclick: () => { jm++; if (jm > 12) { jm = 1; jy++; } draw(); } }, '›'),
+          h('button.icon-btn', { type: 'button', 'aria-label':'ماه بعد', onclick: () => { jm++; if (jm > 12) { jm = 1; jy++; } draw(); } }, '›'),
           h('b', LD.J.MONTHS[jm - 1] + ' ' + LD.faNum(jy)),
-          h('button.icon-btn', { type: 'button', onclick: () => { jm--; if (jm < 1) { jm = 12; jy--; } draw(); } }, '‹')),
+          h('button.icon-btn', { type: 'button', 'aria-label':'ماه قبل', onclick: () => { jm--; if (jm < 1) { jm = 12; jy--; } draw(); } }, '‹')),
         h('div.dp-grid', ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'].map((d) => h('span.dp-wd', d)),
           Array.from({ length: wd }, () => h('span')),
           Array.from({ length: LD.J.monthLength(jy, jm) }, (_, i) => {
             const iso = LD.J.toISO(jy, jm, i + 1);
-            return h('button.dp-day' + (iso === today ? '.today' : '') + (iso === sel ? '.sel' : ''), { type: 'button', onclick: () => { input.value = LD.J.fmt(iso).replace(/[۰-۹]/g, (x) => x); onPick(iso); close(); } }, LD.faNum(i + 1));
+            return h('button.dp-day' + (iso === today ? '.today' : '') + (iso === sel ? '.sel' : ''), { type: 'button', 'aria-label': LD.J.fmt(iso,true), 'aria-pressed':String(iso===sel), onclick: () => { input.value = LD.J.fmt(iso); input.classList.remove('invalid'); onPick(iso); close(); if(input.isConnected)input.focus({preventScroll:true}); } }, LD.faNum(i + 1));
           })),
-        h('div.dp-foot', h('button.btn.sm', { type: 'button', onclick: () => { input.value = LD.J.fmt(today); onPick(today); close(); } }, 'امروز'), h('button.btn.sm', { type: 'button', onclick: () => { input.value = ''; onPick(''); close(); } }, 'پاک کردن')));
+        h('div.dp-foot', h('button.btn.sm', { type: 'button', onclick: () => { input.value = LD.J.fmt(today); input.classList.remove('invalid'); onPick(today); close(); if(input.isConnected)input.focus({preventScroll:true}); } }, 'امروز'), h('button.btn.sm', { type: 'button', onclick: () => { input.value = ''; input.classList.remove('invalid'); onPick(''); close(); } }, 'پاک کردن')));
     };
-    const close = () => { pop.remove(); document.removeEventListener('mousedown', outside, true); };
-    const outside = (e) => { if (!pop.contains(e.target) && e.target !== input) close(); };
+    const close = () => { pop.remove(); if(activePicker===pop)activePicker=null; };
     draw();
     input.parentElement.appendChild(pop);
-    setTimeout(() => document.addEventListener('mousedown', outside, true), 0);
+    activePicker = pop;
   }
 
   /* ---- فرم‌ساز ---- */
@@ -142,18 +179,27 @@ LD.ui = (() => {
       case 'date': {
         input = h('input.date-input', { type: 'text', inputMode: 'numeric', value: v ? LD.J.fmt(v) : '', placeholder: '۱۴۰۵/۰۱/۰۱', autocomplete: 'off' });
         input.addEventListener('input', () => { const iso = LD.J.parse(input.value); input.classList.toggle('invalid', !!input.value && !iso); set(iso || ''); });
-        input.addEventListener('focus', () => datePicker(input, (iso) => set(iso)));
+        input._calendar = () => datePicker(input, (iso) => set(iso));
         break;
       }
       case 'select': case 'ref': {
         input = h('select', { onchange: (e) => set(e.target.value) });
-        const fill = () => {
-          const opts = resolveOptions(f, val); input.innerHTML = '';
-          if (!f.required || f.empty) input.append(h('option', { value: '' }, f.empty || '—'));
-          opts.forEach(([k, l]) => input.append(h('option', { value: k, selected: String(val[f.k] ?? '') === String(k) }, l)));
-          if (els[f.k]._input.classList.contains('invalid') || (['number', 'money'].includes(f.type) && val[f.k] !== '' && val[f.k] != null && !Number.isFinite(Number(val[f.k])))) { err.textContent = '«' + f.label + '» معتبر نیست'; return; }
-        if (f.required && !val[f.k] && opts.length && !f.empty) { val[f.k] = opts[0][0]; }
-          if (val[f.k] && !opts.some(([k]) => String(k) === String(val[f.k])) && f.ref) { val[f.k] = f.required && opts[0] ? opts[0][0] : ''; input.value = val[f.k]; }
+        const fill = (dependent=false) => {
+          const opts = resolveOptions(f, val).slice();
+          let current = val[f.k] ?? '';
+          if (current !== '' && !opts.some(([k])=>String(k)===String(current))) {
+            if (dependent) current = '';
+            else {
+              const record=f.ref && LD.db.get(f.ref,current);
+              opts.push([current, (record?.name || record?.title || String(current)) + ' (خارج از گزینه‌های جاری)']);
+            }
+          }
+          if (current === '' && f.required && !f.empty && opts.length) current=opts[0][0];
+          val[f.k]=current;
+          input.innerHTML = '';
+          if (!f.required || f.empty || !opts.length) input.append(h('option', { value: '' }, f.empty || '—'));
+          opts.forEach(([k, l]) => input.append(h('option', { value: k }, l)));
+          input.value=String(current);
         };
         fill(); input._refill = fill;
         break;
@@ -183,7 +229,10 @@ LD.ui = (() => {
   }
   function wrap(f, input, hint) {
     const mic = (f.voice !== false && ['text', undefined, 'textarea'].includes(f.type) && !f.compact) ? LD.voice.micButton(input) : null;
-    const el = h('label.field' + (f.half ? '.half' : '') + (f.type === 'list' ? '.full' : ''), h('span.lbl', f.label + (f.required ? ' *' : '')), h('div.inp' + (mic ? '.has-mic' : ''), input, mic), hint || null);
+    const calendar=input._calendar ? h('button.calendar-btn.icon-btn',{type:'button','aria-label':'انتخاب تاریخ شمسی',onclick:input._calendar},icon('calendar')) : null;
+    const id='field-'+LD.uid(); input.id=id;
+    const el = h('div.field' + (f.half ? '.half' : '') + (f.type === 'list' ? '.full' : ''), h('label.lbl', {htmlFor:id}, f.label + (f.required ? ' *' : '')), h('div.inp' + (mic ? '.has-mic' : '') + (calendar ? '.has-calendar' : ''), input, mic, calendar), hint || null);
+    if(f.required)input.setAttribute('aria-required','true');
     el.dataset.k = f.k; el._input = input;
     if (f.compact) el.querySelector('.lbl').classList.add('sr');
     return el;
@@ -200,30 +249,42 @@ LD.ui = (() => {
         const el = els[f.k];
         if (changedKey && f.clearOn?.includes(changedKey)) { val[f.k]=''; el._input.value=''; el._input.classList.remove('invalid'); }
         if (f.show) el.style.display = f.show(val) ? '' : 'none';
-        if (changedKey && f.deps && f.deps.includes(changedKey) && el._input._refill) el._input._refill();
+        if (changedKey && f.deps && f.deps.includes(changedKey) && el._input._refill) el._input._refill(true);
       });
     };
     fields.forEach((f) => { els[f.k] = buildField(f, val, (k) => refresh(k)); box.append(els[f.k]); });
     refresh();
-    const err = h('p.err');
+    const err = h('p.err.form-error', { role:'alert' });
     let m, saving = false;
+    const invalid = (f, text) => {
+      err.textContent=text; const el=els[f.k], input=el._input;
+      input.setAttribute('aria-invalid','true'); el.scrollIntoView({block:'nearest'});
+      input.focus({preventScroll:true});
+    };
     const save = async () => {
       if (saving) return;
+      err.textContent='';
       for (const f of fields) {
+        const input=els[f.k]._input; input.removeAttribute('aria-invalid');
         if (f.show && !f.show(val)) continue;
-        if (f.required && (val[f.k] === undefined || val[f.k] === '' || val[f.k] === null)) { err.textContent = '«' + f.label + '» را وارد کنید'; els[f.k].scrollIntoView({ block: 'center' }); return; }
+        if (input.classList.contains('invalid') || (['number','money'].includes(f.type) && val[f.k] !== '' && val[f.k]!=null && !Number.isFinite(Number(val[f.k])))) { invalid(f,'«'+f.label+'» معتبر نیست'); return; }
+        if (f.required && (val[f.k] === undefined || val[f.k] === '' || val[f.k] === null)) { invalid(f,'«' + f.label + '» را وارد کنید'); return; }
+        const nested=input.querySelector('.invalid'); if(nested){ err.textContent='مقدار نامعتبر در «'+f.label+'»'; nested.focus(); return; }
       }
-      saving = true;
-      try { const r = await onSave(val); if (r !== false) m.close(); } catch (e) { err.textContent = e.message; } finally { saving = false; }
+      saving=true; m.setBusy(true); saveBtn.disabled=true; saveBtn.textContent='در حال ثبت…';
+      try { const r=await onSave(val); if(r!==false) m.close(true); }
+      catch(e){ err.textContent=e.message || 'ثبت ناموفق بود'; }
+      finally { saving=false; m.setBusy(false); saveBtn.disabled=false; saveBtn.textContent='ذخیره'; }
     };
+    const saveBtn=h('button.btn.primary',{type:'button',onclick:save},'ذخیره');
     box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save(); });
     m = modal({
-      title, wide, body: [box, extra ? extra(val) : null, err],
+      title, wide, dismissOutside:false, body: [box, extra ? extra(val) : null, err],
       actions: [
-        onDelete ? h('button.btn.danger.ghost', { onclick: async () => { if (await confirm('این مورد حذف شود؟', 'حذف')) { if (await onDelete(val) !== false) m.close(); } } }, 'حذف') : null,
+        onDelete ? h('button.btn.danger.ghost', { onclick: async () => { if (saving) return; if (await confirm('این مورد حذف شود؟', 'حذف')) { if (await onDelete(val) !== false) m.close(); } } }, 'حذف') : null,
         h('span.spacer'),
         h('button.btn', { onclick: () => m.close() }, 'انصراف'),
-        h('button.btn.primary', { onclick: save }, 'ذخیره'),
+        saveBtn,
       ],
     });
     return m;
@@ -233,10 +294,10 @@ LD.ui = (() => {
   function table({ cols, rows, onRow, empty = 'هنوز موردی ثبت نشده', footer }) {
     if (!rows.length) return h('div.empty', empty);
     return h('div.table-wrap', h('table.tbl',
-      h('thead', h('tr', cols.map((c) => h('th' + (c.num ? '.num' : ''), c.label)))),
-      h('tbody', rows.map((r) => h('tr' + (onRow ? '.click' : ''), { onclick: onRow ? () => onRow(r) : null },
+      h('thead', h('tr', cols.map((c) => h('th' + (c.num ? '.num' : ''), {scope:'col'}, c.label)))),
+      h('tbody', rows.map((r) => h('tr' + (onRow ? '.click' : ''), { tabIndex:onRow?0:null, onclick: onRow ? (e) => { if (!e.target.closest('button,a,input,select,textarea')) onRow(r); } : null, onkeydown:onRow ? e=>{ if(e.target===e.currentTarget && ['Enter',' '].includes(e.key)){e.preventDefault();onRow(r);} }:null },
         cols.map((c) => { const v = c.get(r); return h('td' + (c.num ? '.num' : '') + (c.cls ? '.' + c.cls(r) : ''), { 'data-label': c.label }, v instanceof Node ? v : (v ?? '—')); })))),
-      footer ? h('tfoot', h('tr', cols.map((c) => h('td' + (c.num ? '.num' : ''), footer[c.label] ?? '')))) : null));
+      footer ? h('tfoot', h('tr', cols.map((c) => h('td' + (c.num ? '.num' : ''), { 'data-label':c.label }, footer[c.label] ?? '')))) : null));
   }
 
   const kpi = (label, value, sub, cls = '') => h('div.kpi' + (cls ? '.' + cls : ''), h('span.kpi-l', label), h('b.kpi-v', value), sub ? h('span.kpi-s', sub) : null);
@@ -249,22 +310,23 @@ LD.ui = (() => {
     pages: {},
     current: null,
     go(path) { location.hash = '#/' + path; },
-    refresh() { this.render(); },
-    render() {
+    refresh() { this.render(true); },
+    render(preserveScroll=false) {
       if (!LD.state.data) return;
       const [name, ...rest] = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('/');
       const page = this.pages[name] || this.pages.dashboard;
-      this.current = name;
+      this.current = this.pages[name] ? name : 'dashboard';
+      const scroll=window.scrollY; closeDatePicker();
       const main = document.getElementById('main');
       main.innerHTML = '';
-      document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === name));
+      document.querySelectorAll('[data-nav]').forEach(a=>{const active=a.dataset.nav===this.current || (this.current==='loans'&&a.dataset.nav==='debts'); a.classList.toggle('active',active); if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
       document.getElementById('page-title').textContent = page.title;
       document.title = page.title + ' — داشبورد زندگی';
       LD.chart.hideTip();
       try { page.render(main, rest.map(decodeURIComponent)); } catch (e) { console.error(e); main.append(h('div.empty.err', 'خطا در نمایش صفحه: ' + e.message)); }
-      main.focus({ preventScroll: true });
-      document.body.classList.remove('nav-open');
-      window.scrollTo(0, 0);
+      if(LD.app?.closeMenu)LD.app.closeMenu(false); else document.body.classList.remove('nav-open');
+      if(!modalStack.length)main.focus({ preventScroll: true });
+      window.scrollTo(0, preserveScroll?scroll:0);
     },
   };
   window.addEventListener('hashchange', () => router.render());
@@ -272,7 +334,7 @@ LD.ui = (() => {
 
   /* انتخابگر واحد (فیلتر سراسری) */
   const unitSel = (value, onchange, withAll = true) => h('div.seg', [withAll ? ['all', 'همه'] : null, ...LD.db.list('units').map((u) => [u.id, u.name])].filter(Boolean)
-    .map(([id, n]) => h('button' + (value === id ? '.on' : ''), { type: 'button', onclick: () => onchange(id) }, id !== 'all' ? h('i.dot', { style: { background: unitColor(id) } }) : null, n)));
+    .map(([id, n]) => h('button' + (value === id ? '.on' : ''), { type: 'button', 'aria-pressed':String(value===id), onclick: () => onchange(id) }, id !== 'all' ? h('i.dot', { style: { background: unitColor(id) } }) : null, n)));
 
-  return { icon, modal, confirm, askPassword, chooseSyncConflict, form, table, kpi, card, badge, unitColor, unitSel, datePicker };
+  return { icon, modal, closeModal:()=>modalStack.at(-1)?.querySelector('.modal-head button')?.click(), confirm, askPassword, chooseSyncConflict, form, table, kpi, card, badge, unitColor, unitSel, datePicker };
 })();

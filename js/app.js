@@ -186,38 +186,63 @@ LD.app = (() => {
 
   /* ---------- پوسته ---------- */
   const NAV = [
-    ['dashboard', 'داشبورد', 'home'], ['transactions', 'تراکنش‌ها', 'list'], ['accounts', 'حساب‌ها و دارایی', 'wallet'],
-    ['cheques', 'چک‌ها', 'cheque'], ['debts', 'وام، طلب و بدهی', 'money'],
-    null,
-    ['coldstore', 'سردخانه', 'box'], ['cafe', 'کافه', 'cup'], ['projects', 'پروژه‌ها', 'project'], ['ideas', 'ایده‌ها', 'bulb'],
-    null,
-    ['vault', 'اطلاعات کاربردی', 'vault'], ['reminders', 'یادآورها', 'bell'], ['people', 'اشخاص', 'users'],
-    null,
-    ['reports', 'گزارش‌ها', 'report'], ['settings', 'تنظیمات', 'gear'],
+    ['نمای کلی', [['dashboard','داشبورد','home'],['reports','گزارش‌ها','report']]],
+    ['امور مالی', [['transactions','تراکنش‌ها','list'],['accounts','حساب‌ها و دارایی','wallet'],['cheques','چک‌ها','cheque'],['debts','وام، طلب و بدهی','money']]],
+    ['کسب‌وکار', [['coldstore','سردخانه','box'],['cafe','کافه','cup'],['projects','پروژه‌ها','project'],['ideas','ایده‌ها','bulb']]],
+    ['اطلاعات و برنامه‌ریزی', [['vault','اطلاعات کاربردی','vault'],['reminders','یادآورها','bell'],['people','اشخاص','users']]],
+    ['مدیریت', [['settings','تنظیمات','gear']]],
   ];
-
+  let menuTrigger=null;
+  const narrow=()=>window.matchMedia('(max-width: 900px)').matches;
+  function closeMenu(restore=true) {
+    const nav=document.getElementById('nav'), content=document.getElementById('content'), bb=document.getElementById('bottombar');
+    document.body.classList.remove('nav-open');
+    if(nav)nav.inert=narrow(); if(content)content.inert=false; if(bb)bb.inert=false;
+    document.querySelectorAll('[data-menu-toggle]').forEach(b=>b.setAttribute('aria-expanded','false'));
+    if(restore&&menuTrigger?.isConnected)menuTrigger.focus(); menuTrigger=null;
+  }
+  function openMenu(e) {
+    if(!narrow())return; menuTrigger=e.currentTarget;
+    document.body.classList.add('nav-open'); document.getElementById('nav').inert=false;
+    document.getElementById('content').inert=true; document.getElementById('bottombar').inert=true;
+    document.querySelectorAll('[data-menu-toggle]').forEach(b=>b.setAttribute('aria-expanded','true'));
+    document.querySelector('#nav .nav-close').focus();
+  }
+  window.matchMedia('(max-width: 900px)').addEventListener('change',()=>closeMenu(false));
+  document.addEventListener('keydown',e=>{
+    if(!document.body.classList.contains('nav-open') || document.querySelector('.modal-back'))return;
+    if(e.key==='Escape'){e.preventDefault();closeMenu();}
+    if(e.key==='Tab'){
+      const links=[...document.querySelectorAll('#nav button,#nav a')].filter(x=>x.getClientRects().length);
+      if(e.shiftKey&&document.activeElement===links[0]){e.preventDefault();links.at(-1).focus();}
+      else if(!e.shiftKey&&document.activeElement===links.at(-1)){e.preventDefault();links[0].focus();}
+    }
+  });
   function shell() {
     const nav = document.getElementById('nav');
     nav.innerHTML = '';
-    nav.append(h('div.brand', h('span.logo', '◐'), h('b', 'داشبورد زندگی')),
-      h('div.nav-links', NAV.map((n) => n ? h('a.nav-link', { href: '#/' + n[0], 'data-nav': n[0] }, ui.icon(n[2]), h('span', n[1])) : h('hr'))),
-      h('div.nav-foot', h('span#save-status', { 'data-s': 'saved' }, 'ذخیره شد')));
+    nav.append(h('div.brand', h('span.logo', '◐'), h('b', 'داشبورد زندگی'), h('button.icon-btn.nav-close', {'aria-label':'بستن منو',onclick:()=>closeMenu()},ui.icon('x'))),
+      h('button.btn.primary.nav-add',{onclick:()=>{closeMenu(false);quickAdd();}},ui.icon('plus'),'ثبت سریع'),
+      h('nav.nav-links', {'aria-label':'منوی اصلی'}, NAV.map(([label,items])=>h('div.nav-group',h('h2.nav-group-label',label),items.map(n=>h('a.nav-link',{href:'#/'+n[0],'data-nav':n[0],onclick:()=>{closeMenu(false);document.getElementById('main').focus({preventScroll:true});}},ui.icon(n[2]),h('span',n[1])))))));
     const top = document.getElementById('topbar');
     top.innerHTML = '';
-    top.append(h('button.icon-btn.menu-btn', { 'aria-label': 'منو', onclick: () => document.body.classList.toggle('nav-open') }, ui.icon('menu')),
-      h('h1#page-title', ''), h('span.spacer'),
-      h('button.icon-btn', { title: 'ثبت صوتی', 'aria-label': 'ثبت صوتی', onclick: () => LD.voice.quickVoice() }, ui.icon('mic')),
-      h('button.icon-btn', { title: 'همگام‌سازی', 'aria-label': 'همگام‌سازی', onclick: async () => { await LD.syncNow(); LD.router.refresh(); } }, ui.icon('sync')),
-      h('button.icon-btn', { title: 'قفل', 'aria-label': 'قفل', onclick: lock }, ui.icon('lock')));
-    const bb = document.getElementById('bottombar');
-    bb.innerHTML = '';
+    const sync=h('button.icon-btn', {title:'همگام‌سازی','aria-label':'همگام‌سازی',onclick:async()=>{
+      if(sync.disabled)return; sync.disabled=true; try{await LD.syncNow(); LD.router.refresh();}catch(e){LD.toast(e.message,'warn');}finally{sync.disabled=false;}
+    }},ui.icon('sync'));
+    top.append(h('button.icon-btn.menu-btn', {'data-menu-toggle':'true','aria-controls':'nav','aria-expanded':'false','aria-label':'منو',onclick:openMenu},ui.icon('menu')),
+      h('h1#page-title',''), h('span.spacer'),
+      h('button.save-indicator',{title:'وضعیت ذخیره و همگام‌سازی؛ باز کردن تنظیمات',onclick:()=>LD.router.go('settings')},h('span#save-status',{'data-s':'pending',role:'status','aria-live':'polite'},'در حال بررسی…')),
+      h('button.icon-btn.top-voice',{title:'ثبت صوتی','aria-label':'ثبت صوتی',onclick:()=>LD.voice.quickVoice()},ui.icon('mic')),
+      sync,h('button.icon-btn',{title:'قفل','aria-label':'قفل',onclick:lock},ui.icon('lock')));
+    const bb = document.getElementById('bottombar'); bb.innerHTML='';
     bb.append(
-      h('a', { href: '#/dashboard', 'data-nav': 'dashboard' }, ui.icon('home'), h('span', 'خانه')),
-      h('a', { href: '#/transactions', 'data-nav': 'transactions' }, ui.icon('list'), h('span', 'تراکنش')),
-      h('button.fab', { 'aria-label': 'ثبت سریع', onclick: quickAdd }, ui.icon('plus', 28)),
-      h('a', { href: '#/projects', 'data-nav': 'projects' }, ui.icon('project'), h('span', 'پروژه')),
-      h('button', { onclick: () => document.body.classList.toggle('nav-open') }, ui.icon('menu'), h('span', 'بیشتر')));
-    document.getElementById('scrim').onclick = () => document.body.classList.remove('nav-open');
+      h('a',{href:'#/dashboard','data-nav':'dashboard'},ui.icon('home'),h('span','خانه')),
+      h('a',{href:'#/transactions','data-nav':'transactions'},ui.icon('list'),h('span','تراکنش')),
+      h('button.fab',{'aria-label':'ثبت سریع',onclick:quickAdd},ui.icon('plus',26)),
+      h('a',{href:'#/reports','data-nav':'reports'},ui.icon('report'),h('span','گزارش')),
+      h('button',{'data-menu-toggle':'true','aria-controls':'nav','aria-expanded':'false',onclick:openMenu},ui.icon('menu'),h('span','بیشتر')));
+    document.getElementById('scrim').onclick=()=>closeMenu();
+    closeMenu(false);
   }
 
   function quickAdd() {
@@ -307,6 +332,6 @@ LD.app = (() => {
     unlock(false);
   }
 
-  return { boot, setTheme, lock, switchStorage, pull, installBtn };
+  return { boot, setTheme, lock, switchStorage, pull, installBtn, quickAdd, closeMenu };
 })();
 document.addEventListener('DOMContentLoaded', LD.app.boot);

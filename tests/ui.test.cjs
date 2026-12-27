@@ -1,0 +1,108 @@
+/* Synthetic DOM event harness, no real account or storage. It does not do layout. */
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const source=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8');
+function fixture(){
+  let document;
+  class Node {
+    constructor(tag='text',text=''){this.tagName=tag;this.children=[];this.attrs={};this.events={};this.style={};this.dataset={};this.value='';this.disabled=false;this.checked=false;this.tabIndex=['button','input','select','textarea','a'].includes(tag)?0:-1;this._text=text;const classes=new Set();this.classList={add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle:(x,v)=>{v=v??!classes.has(x);if(v)classes.add(x);else classes.delete(x);return v;}};}
+    get isConnected(){return this===document.body||!!this.parentElement?.isConnected;}
+    get textContent(){return this._text+this.children.map(x=>x.textContent).join('');} set textContent(v){this.replaceChildren();this._text=String(v);}
+    set innerHTML(v){this.replaceChildren();this._text=String(v);} get innerHTML(){return this.textContent;}
+    setAttribute(k,v){this.attrs[k]=String(v);if(k==='id')this.id=v;if(k.startsWith('data-'))this.dataset[k.slice(5)]=String(v);}
+    getAttribute(k){return this.attrs[k]??null;} removeAttribute(k){delete this.attrs[k];}
+    appendChild(n){if(n==null)return;n=n instanceof Node?n:new Node('text',String(n));if(n.parentElement)n.remove();n.parentElement=this;this.children.push(n);return n;}
+    append(...xs){xs.forEach(x=>this.appendChild(x));} prepend(...xs){xs.reverse().forEach(x=>{this.appendChild(x);this.children.unshift(this.children.pop());});}
+    replaceChildren(...xs){for(const c of this.children)c.parentElement=null;this.children=[];this._text='';this.append(...xs);}
+    remove(){if(this.parentElement){const p=this.parentElement;p.children=p.children.filter(x=>x!==this);this.parentElement=null;}}
+    addEventListener(k,fn){(this.events[k]??=[]).push(fn);}
+    fire(k,extra={}){return Promise.all((this.events[k]||[]).map(fn=>fn({target:this,currentTarget:this,preventDefault(){},stopPropagation(){},...extra})));}
+    click(){if(!this.disabled)return this.fire('click');}
+    focus(){document.activeElement=this;} scrollIntoView(){} getClientRects(){return this.style.display==='none'?[]:[{}];}
+    contains(x){return this===x||this.children.some(c=>c.contains(x));}
+    matches(s){return s.split(',').some(t=>{t=t.trim();if(t.includes(' ')){const i=t.lastIndexOf(' ');return this.matches(t.slice(i+1))&&!!this.parentElement?.closest(t.slice(0,i));}const tag=t.match(/^[a-z]+/i)?.[0];if(tag&&tag!==this.tagName)return false;
+      for(const m of t.matchAll(/\.([\w-]+)/g))if(!this.classList.contains(m[1]))return false;
+      const id=t.match(/#([\w-]+)/);if(id&&id[1]!==this.id)return false;
+      for(const m of t.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)){const v=this.getAttribute(m[1]);if(v===null||(m[2]!==undefined&&v!==m[2]))return false;}return true;});}
+    querySelectorAll(s){return this.children.flatMap(c=>[...(c.matches(s)?[c]:[]),...c.querySelectorAll(s)]);}
+    querySelector(s){return this.querySelectorAll(s)[0]||null;}
+    closest(s){return this.matches(s)?this:this.parentElement?.closest(s)||null;}
+  }
+  document={body:new Node('body'),createElement:t=>new Node(t),createElementNS:(_,t)=>new Node(t),createTextNode:s=>new Node('text',String(s)),getElementById:id=>document.body.querySelector('#'+id),querySelector:s=>document.body.querySelector(s),querySelectorAll:s=>document.body.querySelectorAll(s),events:{},addEventListener(k,f){(this.events[k]??=[]).push(f);},removeEventListener(){},fire(k,e){for(const fn of this.events[k]||[])fn(e);}};
+  for(const id of ['app','gate','main','page-title']){const n=new Node('div');n.id=id;document.body.append(n);}
+  const LD={},map=new Map(),storage={getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
+  const c=vm.createContext({LD,window:{LD,innerWidth:390,addEventListener(){},scrollTo(){},scrollY:0},document,Node,Element:Node,localStorage:storage,sessionStorage:storage,location:{hash:''},setTimeout,clearTimeout,requestAnimationFrame:fn=>fn(),console});
+  for(const f of ['util','jalali','store','finance','ui','pages-core','pages-biz','reports'])vm.runInContext(source('js/'+f+'.js'),c);
+  LD.state.data=LD.defaultData();LD.todayISO=()=> '2026-12-26';LD.changed=()=>{};LD.toast=()=>{};LD.voice={micButton:()=>null};LD.chart={hideTip(){},S:()=> '#123456',bars(){},hbars(){},donut(){},line(){},gantt(){},spark:()=>null};
+  const find=(selector,root=document.body)=>root.querySelector(selector);
+  const field=(m,k)=>m.box.querySelectorAll('.field').find(x=>x.dataset.k===k)._input;
+  const press=(m,text)=>m.box.querySelectorAll('button').find(b=>b.textContent===text).click();
+  return {LD,document,find,field,press,Node,storage};
+}
+test('real form builder opens select/reference fields, preserves archived selection, resets dependent reference',async()=>{
+  const {LD,field,press}=fixture(); const d=LD.state.data;d.accounts.push({id:'archive',name:'Archived',archived:true});
+  let saved;const m=LD.ui.form({title:'آزمون',fields:[{k:'type',label:'نوع',type:'select',required:true,options:[['a','A'],['b','B']]},{k:'acc',label:'حساب',type:'ref',ref:'accounts',filter:a=>!a.archived},{k:'cat',label:'دسته',type:'select',options:v=>v.type==='a'?[['one','One']]:[['two','Two']],deps:['type']}],value:{type:'a',acc:'archive',cat:'one'},onSave:v=>{saved=v;}});
+  assert.equal(field(m,'acc').value,'archive');field(m,'type').value='b';await field(m,'type').fire('change');assert.equal(field(m,'cat').value,'');
+  await press(m,'ذخیره');assert.equal(saved.acc,'archive');assert.equal(saved.cat,'');assert.equal(m.box.isConnected,false);
+});
+test('invalid numeric and optional malformed date never reach save; successful fix saves',async()=>{
+  const {LD,field,press,document}=fixture();let saved;
+  const m=LD.ui.form({title:'آزمون',fields:[{k:'amount',label:'مبلغ',type:'money',required:true},{k:'date',label:'تاریخ',type:'date'}],onSave:v=>{saved=v;}});
+  const n=field(m,'amount'),dt=field(m,'date');n.value='12bad';await n.fire('input');await press(m,'ذخیره');assert.equal(saved,undefined);assert.equal(document.activeElement,n);assert.equal(n.getAttribute('aria-invalid'),'true');
+  n.value='۱۲۳٬۰۰۰';await n.fire('input');dt.value='۱۴۰۴/۱۲/۳۰';await dt.fire('input');await press(m,'ذخیره');assert.equal(saved,undefined);
+  dt.value='۱۴۰۵/۰۱/۰۱';await dt.fire('input');await press(m,'ذخیره');assert.equal(saved.amount,123000);assert.equal(saved.date,LD.J.parse('1405/01/01'));
+});
+test('form save is guarded against repeat and closing while pending',async()=>{
+  const {LD,press,find}=fixture();let unlock,count=0;
+  const m=LD.ui.form({title:'آزمون',fields:[],onSave:()=>{count++;return new Promise(r=>unlock=r);}});
+  const p=press(m,'ذخیره');assert.equal(m.box.getAttribute('aria-busy'),'true');m.close();assert.equal(m.box.isConnected,true);
+  await find('.btn.primary',m.box).click();assert.equal(count,1);unlock();await p;assert.equal(m.box.isConnected,false);
+});
+test('nested dialogs isolate background and restore it after cancellation',async()=>{
+  const {LD,document,find}=fixture();const a=LD.ui.modal({title:'اول',body:'اول'});const b=LD.ui.modal({title:'دوم',body:'دوم'});
+  assert.equal(document.getElementById('app').inert,true);assert.equal(a.box.parentElement.inert,true);assert.equal(b.box.parentElement.inert,false);
+  b.close();assert.equal(a.box.parentElement.inert,false);a.close();assert.equal(document.getElementById('app').inert,false);assert.equal(find('.modal-back'),null);
+});
+test('calendar button creates only one picker, selects date and clears invalid styling',async()=>{
+  const {LD,field,press}=fixture();let saved;
+  const m=LD.ui.form({title:'آزمون',fields:[{k:'date',label:'تاریخ',type:'date',required:true}],value:{date:'2026-12-01'},onSave:v=>{saved=v;}});
+  const input=field(m,'date');input.value='bad';await input.fire('input');
+  const button=m.box.querySelector('.calendar-btn');await button.click();await button.click();assert.equal(m.box.querySelectorAll('.datepop').length,1);
+  await press(m,'امروز');assert.equal(input.classList.contains('invalid'),false);await press(m,'ذخیره');assert.equal(saved.date,'2026-12-26');
+});
+test('table row keyboard activation works and nested button does not activate row',async()=>{
+  const {LD,Node}=fixture();let count=0;const button=new Node('button');
+  const t=LD.ui.table({cols:[{label:'عملیات',get:()=>button}],rows:[{}],onRow:()=>count++});const row=t.querySelector('.click');assert.equal(row.tabIndex,0);
+  await row.fire('keydown',{key:'Enter'});assert.equal(count,1);await row.fire('click',{target:button});assert.equal(count,1);
+});
+test('dashboard due reminders respect selected unit, global reminders remain',()=>{
+  const {LD}=fixture();const d=LD.state.data;
+  d.cheques=[{unitId:'cafe',status:'pending',direction:'out',dueDate:'2026-12-27'},{unitId:'personal',status:'pending',direction:'out',dueDate:'2026-12-27'}];
+  d.reminders=[{title:'global',date:'2026-12-27'}];
+  assert.equal(LD.fin.upcoming(30,'cafe').length,2);assert.equal(LD.fin.upcoming(30,'all').length,3);
+});
+test('custom report requires both valid ordered dates',()=>{
+  const {LD}=fixture();assert.throws(()=>LD.reports.validateRange('','2026-12-01'));assert.throws(()=>LD.reports.validateRange('2026-12-02','2026-12-01'));assert.throws(()=>LD.reports.validateRange('2026-02-31','2026-03-01'));
+  assert.equal(LD.reports.validateRange('2026-12-01','2026-12-02')[0],'2026-12-01');
+});
+test('transaction pagination makes more than 500 existing records accessible',async()=>{
+  const {LD,Node,storage}=fixture();storage.setItem('ld.txf',JSON.stringify({period:'all',type:'',q:''}));
+  LD.state.data.transactions=Array.from({length:501},(_,i)=>({id:String(i),date:'2026-12-01',amount:1,type:'income',unitId:'personal',desc:'row'+i}));
+  const out=new Node('div');LD.pages.transactions.render(out);
+  assert.equal(out.querySelectorAll('tbody tr').length,50);for(let i=0;i<10;i++)await out.querySelectorAll('button').find(b=>b.textContent==='بعدی').click();
+  assert.equal(out.querySelectorAll('tbody tr').length,1);assert.match(out.textContent,/row500/);
+});
+test('asset paths and PWA RTL and offline cache preserved, responsive overrides screen-only',()=>{
+  const html=source('index.html'),css=source('styles.css'),sw=source('sw.js'),manifest=JSON.parse(source('manifest.webmanifest'));
+  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/ui-v5/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
+});
+test('dashboard and built-in report routes render using production UI with synthetic data',()=>{
+  const {LD,Node}=fixture();
+  const d=LD.state.data;
+  d.transactions=[{id:'t',date:'2026-12-01',type:'income',amount:120000,unitId:'personal',desc:'سند آزمایشی'}];
+  const out=new Node('div');LD.pages.dashboard.render(out);
+  assert.match(out.textContent,/نمای کلی/);assert.ok(out.querySelector('.balance-card'));assert.equal(out.querySelectorAll('.quick-action').length,5);
+  for(const id of Object.keys(LD.reports.REPORTS)){
+    const node=new Node('div');LD.pages.reports.render(node,[id]);assert.ok(node.querySelector('.paper'));assert.equal(node.querySelector('.err'),null,id);
+  }
+});
