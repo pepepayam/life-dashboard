@@ -292,7 +292,7 @@ LD.fin = {
   coldstoreContractKey(l) {
     const season = this.seasonBounds(l.inDate);
     if (!season || !l.personId) return null;
-    const prefix = [l.personId, season.year];
+    const prefix = [l.personId, l.stockOnly&&Number.isSafeInteger(l.importSeason)?l.importSeason:season.year];
     const code = LD.normalize(l.code || '');
     if (code) return JSON.stringify([...prefix, 'code', code]);
     if (l.exitGroupId) return JSON.stringify([...prefix, 'lot', l.exitGroupId]);
@@ -311,7 +311,7 @@ LD.fin = {
       if (!this.validDate(l.inDate) || l.inDate > asOf || (l.reportDate && l.reportDate > asOf)) continue;
       const key = this.coldstoreContractKey(l);
       if (!key) continue;
-      if (!groups.has(key)) groups.set(key, {key, personId:l.personId, code:LD.normalize(l.code||''), year:this.seasonBounds(l.inDate).year, lots:[]});
+      if (!groups.has(key)) groups.set(key, {key, personId:l.personId, code:LD.normalize(l.code||''), year:JSON.parse(key)[1], lots:[]});
       groups.get(key).lots.push(l);
     }
     const payments = this.flows().filter(t=>this.coldstoreRentPayment(t) && this.validDate(t.date) && t.date<=asOf && this.positive(t.amount));

@@ -402,3 +402,45 @@ test('collection: unknown weight never implies overdue, old unnumbered split mar
   const g=gs.find(g=>g.legacy);assert.equal(g.ratio,.6);assert.ok(g.review&&g.alert);assert.equal(g.balance,null);
   assert.ok(gs.find(g=>g.code==='X').weightUnknown);assert.equal(gs.find(g=>g.code==='X').alert,false);
 });
+
+function warehouseXML(kind, change){
+  const card=kind==='cardex';
+  const h=card?['موجودی جعبه','وزن موجودی','پارتیشن','تعداد جعبه','وزن خالص','پربار','خالی بار','شماره قرارداد','تاریخ','کالا','مشتری','نوع','شماره مدرک']:['هزینه پربار','هزینه خالی بار','سالن','تعداد سبد','پارتیشن','وزن خالص','پربار','خالی بار','راننده','ماشین','قرارداد','تاریخ','کالا','مشتری','نوع','مدرک'];
+  const moves=[
+    ['ورود','1','778','1','1405/06/26','انگور','مشتری &amp; آزمایشی',10,100,10,100],
+    ['ورود','2','778','2','1405/07/05','انگور','مشتری &amp; آزمایشی',10,100,20,200],
+    ['خروج','3','778','1','1405/08/01','انگور','مشتری &amp; آزمایشی',8,80,12,120],
+    ['خروج','4','778','2','1405/08/02','انگور','مشتری &amp; آزمایشی',4,40,8,80],
+    ['ورود','5','779','3','1405/07/05','سیب درجه 2','مشتری دیگر آزمایشی',3,30,3,30],
+    ['خروج','6','779','3','1405/08/02','سیب درجه 2','مشتری دیگر آزمایشی',3,30,0,0]
+  ];
+  change?.(moves);
+  const body=moves.map(([t,id,code,part,date,p,n,b,k,rb,rk])=>card?[rb,rk,part,b,k,0,0,code,date,p,n,t,id]:[0,0,'سالن آزمایشی',b,part,k,0,0,'ناشناس','0',code,date,p,n,t,id]);
+  const rows=[[card?'گزارش کاردکس مقداری انبار':'گزارش لیست مدارک انبار'],h,...body, card?[8,80,'جمع کل','']:[8,'مانده به جعبه',80,'مانده به کیلوگرم',15,'جمع جعبه خروجی',150,'جمع خروجی کیلوگرم',23,'جمع جعبه ورودی',230,'جمع ورودی کیلوگرم']];
+  return '<Workbook>تاریخ تهیه : 1405/09/10'+rows.map(r=>'<Row>'+r.map(x=>'<Cell><Data>'+x+'</Data></Cell>').join('')+'</Row>').join('')+'</Workbook>';
+}
+test('warehouse: two XML reports reconcile document by document, preserve products, dates and partition rollup',()=>{
+  const {LD,F,d,changes}=fixture();const imp=LD.coldstoreImport;
+  const rep=imp.reconcileReports([imp.parseReport(warehouseXML('cardex')),imp.parseReport(warehouseXML('documents'))]);
+  assert.equal(rep.verified,true);assert.equal(rep.documents.size,6);assert.equal(rep.rows.length,3);
+  imp.applyReport(rep,true);assert.equal(d.csLots.length,0);assert.equal(changes.length,0);
+  imp.applyReport(rep,false);assert.equal(d.csLots.length,3);assert.equal(d.people.length,2);
+  const gs=F.coldstoreCollection(),g=gs.find(x=>x.code==='778');
+  assert.equal(gs.length,2);assert.equal(g.year,1405);assert.equal(g.initial,200);assert.equal(g.released,120);assert.equal(g.alert,true);assert.equal(g.fee,null);
+  assert.equal(F.activeLots().reduce((n,l)=>n+l.weightKg,0),80);assert.equal(d.csLots[0].product,'انگور');assert.equal(d.csLots[0].room,'سالن آزمایشی');
+  assert.equal(d.csLots[0].inDate,LD.J.parse('1405/06/26'));assert.equal(d.csLots[0].importMovements.length,2);
+  assert.equal(d.csLots.find(l=>l.code==='779').outDate,LD.J.parse('1405/08/02'));
+  assert.equal(d.transactions.length,0);const before=plain(d);assert.equal(imp.applyReport(rep,false).upd,0);assert.deepEqual(plain(d),before);
+});
+test('warehouse: duplicate docs, wrong totals, mismatching details, unsafe XML and missing history rejected',()=>{
+  const {LD,d}=fixture();const imp=LD.coldstoreImport;
+  assert.throws(()=>imp.parseReport(warehouseXML('cardex').replace('جمع کل','جمع نامعتبر')));
+  assert.throws(()=>imp.parseReport(warehouseXML('documents',m=>m[1]=[...m[0]])));
+  assert.throws(()=>imp.parseReport(warehouseXML('cardex',m=>m[0][8]=99)));
+  assert.throws(()=>imp.parseReport('<!DOCTYPE x>'+warehouseXML('cardex')));
+  const a=imp.parseReport(warehouseXML('cardex')),b=imp.parseReport(warehouseXML('documents',m=>m[1][1]='99'));
+  assert.throws(()=>imp.reconcileReports([a,b]));assert.equal(d.csLots.length,0);
+  imp.applyReport(a,false);const before=plain(d);
+  const bad=imp.parseReport(warehouseXML('documents',m=>m[1][1]='99'));
+  assert.throws(()=>imp.applyReport(bad,false));assert.deepEqual(plain(d),before);
+});

@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v12-coldstore-collection');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v13-warehouse-import');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -250,6 +250,31 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
 
 
 
+    // Two independent synthetic warehouse exports: upload through the actual offline file chooser.
+    await page.getByRole('button',{name:'بیشتر',exact:true}).click();
+    await page.locator('#nav .nav-link[data-nav="coldstore"]').click();
+    const xml=card=>{
+      const head=card?['موجودی جعبه','وزن موجودی','پارتیشن','تعداد جعبه','وزن خالص','پربار','خالی بار','شماره قرارداد','تاریخ','کالا','مشتری','نوع','شماره مدرک']:['هزینه پربار','هزینه خالی بار','سالن','تعداد سبد','پارتیشن','وزن خالص','پربار','خالی بار','راننده','ماشین','قرارداد','تاریخ','کالا','مشتری','نوع','مدرک'];
+      const a=card?[10,100,'1',10,100,0,0,'1234','1404/07/01','انگور','مشتری وارداتی ساختگی','ورود','1']:[0,0,'سالن آزمایشی',10,'1',100,0,0,'ناشناس','0','1234','1404/07/01','انگور','مشتری وارداتی ساختگی','ورود','1'];
+      const b=card?[4,40,'1',6,60,0,0,'1234','1404/08/01','انگور','مشتری وارداتی ساختگی','خروج','2']:[0,0,'سالن آزمایشی',6,'1',60,0,0,'ناشناس','0','1234','1404/08/01','انگور','مشتری وارداتی ساختگی','خروج','2'];
+      const foot=card?[4,40,'جمع کل','']:[4,'مانده به جعبه',40,'مانده به کیلوگرم',6,'جمع جعبه خروجی',60,'جمع خروجی کیلوگرم',10,'جمع جعبه ورودی',100,'جمع ورودی کیلوگرم'];
+      return '<Workbook>تاریخ تهیه : 1404/09/10'+[[card?'گزارش کاردکس مقداری انبار':'گزارش لیست مدارک انبار'],head,a,b,foot].map(r=>'<Row>'+r.map(v=>'<Cell><Data>'+v+'</Data></Cell>').join('')+'</Row>').join('')+'</Workbook>';
+    };
+    const upload=async()=>{
+      const chooser=page.waitForEvent('filechooser');
+      await page.getByRole('button',{name:/ورود آمار نرم‌افزار سردخانه/}).click();
+      await (await chooser).setFiles([true,false].map((card,i)=>({name:'warehouse-'+i+'.xls',mimeType:'application/xml',buffer:Buffer.from(xml(card))})));
+      await page.getByText(/دو گزارش با هم تطبیق داده شدند/).waitFor();
+      await page.getByRole('button',{name:'ورود آمار',exact:true}).click();
+      await page.locator('.modal-back').waitFor({state:'detached'});
+    };
+    await upload();
+    assert.equal(await page.evaluate(()=>LD.db.list('csLots').filter(l=>l.code==='1234').length),1);
+    assert.equal(await page.evaluate(()=>LD.fin.coldstoreCollection().find(g=>g.code==='1234').ratio),.6);
+    await page.locator('.collection-alerts .collection-row').filter({hasText:'مشتری وارداتی ساختگی'}).waitFor();
+    await upload();
+    assert.equal(await page.evaluate(()=>LD.db.list('csLots').filter(l=>l.code==='1234').length),1);
+    console.log(engine+' dual warehouse import, preview, dedupe and 60% alert validated offline');
     assert.equal(errors.length,0,errors.join('\n'));
     console.log(engine+' browser smoke passed (desktop, mobile widths, form, report, offline; synthetic only).');
     await context.close();

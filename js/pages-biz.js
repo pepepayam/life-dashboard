@@ -103,9 +103,22 @@
     LD.pages.transactions.edit({ type: 'income', unitId: 'coldstore', categoryId: cat && cat.id, personId, amount, desc: 'دریافت کرایه نگهداری — ' + F.personName(personId) });
   };
 
+  const openLot = l => {
+    if(!l?.importMovements?.length)return lotPage.edit(l);
+    const closed=!!l.outDate&&l.outDate<=LD.todayISO(),remaining=closed?0:Number(l.weightKg)||0;
+    const body=h('div',h('p',F.personName(l.personId)+' — '+productLabel(l)),
+      h('p.small.muted','قرارداد '+LD.faNum(l.code)+'، پارتیشن '+LD.faNum(l.partition)+' — گزارش '+J.fmt(l.reportDate)),
+      h('p.small.muted',l.reportVerified?'تطبیق‌شده با کاردکس و لیست مدارک':'ورود از یک گزارش انبار'),
+      h('div.kpis.sm',ui.kpi('ورودی',LD.fmt(l.inKg,3)+' کیلوگرم'),ui.kpi('خروجی',LD.fmt(l.inKg-remaining,3)+' کیلوگرم'),ui.kpi('مانده',LD.fmt(remaining,3)+' کیلوگرم')),
+      ui.table({rows:l.importMovements.slice().sort((a,b)=>a.date.localeCompare(b.date)),cols:[
+        {label:'مدرک',get:m=>LD.faNum(m.id)},{label:'تاریخ',get:m=>J.fmt(m.date)},{label:'نوع',get:m=>m.type},
+        {label:'جعبه',num:true,get:m=>LD.fmt(m.box)},{label:'وزن (کیلوگرم)',num:true,get:m=>LD.fmt(m.kg,3)}]}),
+      h('p.small.muted','گردش ثبت‌شده صرفاً آماری است؛ برای به‌روزرسانی، گزارش کامل جدید وارد کنید. مبلغ حق‌الحفاظ و پرداخت‌ها جداگانه تطبیق داده می‌شوند.'));
+    ui.modal({title:'گردش مدارک انبار',body,wide:true});
+  };
   LD.pages.coldstore = {
     title: 'سردخانه',
-    edit: (r) => lotPage.edit(r),
+    edit: openLot,
     tariffSettings: () => tariffSettings(),
     statement(personId) {
       const s = F.customerStatement(personId), p = LD.db.get('people', personId);
@@ -180,7 +193,7 @@
       }
     },
   };
-  const lotTable = (rows) => ui.table({ rows, onRow: (l) => lotPage.edit(l), empty: 'محموله‌ای نیست', cols: [
+  const lotTable = (rows) => ui.table({ rows, onRow: openLot, empty: 'محموله‌ای نیست', cols: [
     { label: 'کد', get: (l) => F.lotCode(l) || '—' },
     { label: 'مشتری', get: (l) => F.personName(l.personId) },
     { label: 'محصول', get: (l) => productLabel(l) },
@@ -192,20 +205,95 @@
     { label: '', get: (l) => l.stockOnly ? ui.badge('صرفاً آماری') : l.outDate ? ui.badge('خارج شد ' + J.fmt(l.outDate)) : h('button.btn.sm', { onclick: (e) => { e.stopPropagation(); exitLot(l); } }, 'خروج') },
   ] });
   /* ورود «گزارش خلاصه وضعیت قراردادها» نرم‌افزار سردخانه (خروجی Excel XML)؛ با هر بار ورود، محموله‌ها هم‌گام می‌شوند */
+  function reportRows(xml) {
+    if (typeof xml!=='string'||xml.length>20_000_000||/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('ساختار یا حجم فایل XML نامعتبر است');
+    const decode=s=>s.replace(/<[^>]+>/g,'').replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi,m=>{
+      const named={'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'"};
+      if(named[m])return named[m];
+      if(m.startsWith('&#')) {const n=m[2].toLowerCase()==='x'?parseInt(m.slice(3,-1),16):Number(m.slice(2,-1));return n>0&&n<=0x10ffff?String.fromCodePoint(n):'';}
+      return m;
+    }).trim();
+    return xml.split(/<Row[\s>]/).slice(1).map(r=>[...r.matchAll(/<Data[^>]*>([\s\S]*?)<\/Data>/g)].map(m=>decode(m[1])));
+  }
+  function reportDate(xml) {
+    const dates=[...LD.enNum(xml).matchAll(/تاریخ تهیه\s*:\s*(\d{2,4}\/\d{1,2}\/\d{1,2})/g)].map(m=>J.parse(m[1]));
+    if(!dates.length||dates.some(d=>!d||d!==dates[0])) throw new Error('تاریخ گزارش معتبر یا یکسان نیست');
+    return dates[0];
+  }
   function parseReport(xml) {
-    const dm = LD.enNum(xml).match(/تاریخ تهیه\s*:\s*(\d{2,4}\/\d{1,2}\/\d{1,2})/);
+    const raw=reportRows(xml), date=reportDate(xml);
+    const kind=raw.some(c=>c.includes('گزارش کاردکس مقداری انبار'))?'cardex':raw.some(c=>c.includes('گزارش لیست مدارک انبار'))?'documents':'summary';
+    if(kind!=='summary') return parseMovements(raw,date,kind);
     const rows = [];
-    for (const r of xml.split(/<Row[\s>]/).slice(1)) {
-      const c = [...r.matchAll(/<Data[^>]*>([\s\S]*?)<\/Data>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim());
+    for (const c of raw) {
       // ستون‌ها: جعبه مانده، تناژ مانده، جعبه خروجی، تناژ خروجی، جعبه ورودی، تناژ ورودی، پارتیشن، مشتری، شماره قرارداد
       if (c.length !== 9 || !/^\d+$/.test(LD.enNum(c[8])) || !c[7] || /^\d/.test(c[7])) continue;
       const n = (i) => LD.strictNum(c[i]);
       rows.push({ boxLeft: n(0), kgLeft: n(1), boxOut: n(2), kgOut: n(3), boxIn: n(4), kgIn: n(5), partition: LD.enNum(c[6]), name: LD.normalize(c[7]), contract: LD.enNum(c[8]) });
     }
-    if (!rows.length) throw new Error('ردیف قراردادی در این فایل پیدا نشد؛ خروجی Excel (XML) «گزارش خلاصه وضعیت قراردادها» را انتخاب کنید');
-    const date = dm && J.parse(dm[1]);
-    if (!date) throw new Error('تاریخ گزارش معتبر نیست');
-    return { date, rows };
+    if (!rows.length) throw new Error('ردیف قراردادی در این فایل پیدا نشد؛ خروجی Excel (XML) خلاصه قراردادها، کاردکس یا مدارک انبار را انتخاب کنید');
+    return { date, rows, kind };
+  }
+  function parseMovements(raw,date,kind) {
+    const card=kind==='cardex', cols=card?{type:11,id:12,contract:7,part:2,name:10,product:9,date:8,box:3,kg:4}:{type:14,id:15,contract:10,part:4,name:13,product:12,date:11,box:3,kg:5};
+    const header=card?['موجودی جعبه','وزن موجودی','پارتیشن','تعداد جعبه','وزن خالص','پربار','خالی بار','شماره قرارداد','تاریخ','کالا','مشتری','نوع','شماره مدرک']:['هزینه پربار','هزینه خالی بار','سالن','تعداد سبد','پارتیشن','وزن خالص','پربار','خالی بار','راننده','ماشین','قرارداد','تاریخ','کالا','مشتری','نوع','مدرک'];
+    if(!raw.some(c=>c.length===header.length&&c.every((x,i)=>LD.normalize(x)===header[i]))) throw new Error('ستون‌های گزارش انبار با قالب پشتیبانی‌شده یکسان نیست');
+    const groups=new Map(), contracts=new Map(), documents=new Map();
+    const totals={boxIn:0,kgIn:0,boxOut:0,kgOut:0};
+    const eq=(a,b)=>Math.abs(a-b)<=0.000001;
+    for(const c of raw) {
+      if(c.length!==header.length)continue;
+      if(c.every((x,i)=>LD.normalize(x)===header[i]))continue;
+      const type=LD.normalize(c[cols.type]);
+      if(!['ورود','خروج'].includes(type)) {
+        if(/^\d+$/.test(LD.enNum(c[cols.id])))throw new Error('نوع مدرک انبار نامعتبر است');
+        continue;
+      }
+      const id=LD.enNum(c[cols.id]),contract=LD.enNum(c[cols.contract]),partition=LD.enNum(c[cols.part]);
+      const name=LD.normalize(c[cols.name]),product=LD.normalize(c[cols.product]),when=J.parse(c[cols.date]),box=LD.strictNum(c[cols.box]),kg=LD.strictNum(c[cols.kg]);
+      if(![id,contract,partition].every(x=>/^\d+$/.test(x))||!name||!product||!when||when>date||box==null||kg==null||!F.whole(box)||!F.nonnegative(kg)||(!box&&!kg))throw new Error('تاریخ یا مقدار مدرک انبار نامعتبر است');
+      const key=contract+'/'+partition, docKey=JSON.stringify([type,id,contract,partition]);
+      if(documents.has(docKey))throw new Error('مدرک تکراری در گزارش انبار: '+id);
+      const move={id,type,contract,partition,name,product,date:when,box,kg};
+      documents.set(docKey,move);
+      const cg=contracts.get(contract)||{name,product,box:0,kg:0};
+      if(cg.name!==name||cg.product!==product)throw new Error('نام یا محصول قرارداد ناسازگار است: '+contract);
+      const incoming=type==='ورود', sign=incoming?1:-1;
+      cg.box+=sign*box;cg.kg+=sign*kg;contracts.set(contract,cg);
+      if(card&&(!eq(cg.box,LD.strictNum(c[0]))||!eq(cg.kg,LD.strictNum(c[1]))))throw new Error('مانده تجمعی کاردکس ناسازگار است: '+contract);
+      const g=groups.get(key)||{contract,partition,name,product,boxIn:0,kgIn:0,boxOut:0,kgOut:0,movements:[],rooms:new Set()};
+      const b=incoming?'boxIn':'boxOut',k=incoming?'kgIn':'kgOut';
+      g[b]+=box;g[k]+=kg;totals[b]+=box;totals[k]+=kg;g.movements.push(move);
+      if(incoming&&(!g.inDate||when<g.inDate))g.inDate=when;
+      if(!incoming&&(!g.lastOut||when>g.lastOut))g.lastOut=when;
+      if(!card&&c[2])g.rooms.add(LD.normalize(c[2]));
+      groups.set(key,g);
+    }
+    if(!documents.size)throw new Error('مدرک ورود یا خروج پیدا نشد');
+    const boxLeft=totals.boxIn-totals.boxOut,kgLeft=totals.kgIn-totals.kgOut;
+    if(card){
+      const foot=raw.filter(c=>c.length>=3&&c.slice(3).every(x=>!x)&&LD.normalize(c[2])==='جمع کل');
+      if(foot.length!==1||!eq(boxLeft,LD.strictNum(foot[0][0]))||!eq(kgLeft,LD.strictNum(foot[0][1])))throw new Error('جمع کل کاردکس با مدارک سازگار نیست');
+    }else{
+      const foot=raw.filter(c=>c.length===12&&LD.normalize(c[1])==='مانده به جعبه'&&LD.normalize(c[3])==='مانده به کیلوگرم');
+      const expected=[boxLeft,kgLeft,totals.boxOut,totals.kgOut,totals.boxIn,totals.kgIn];
+      if(foot.length!==1||expected.some((v,i)=>!eq(v,LD.strictNum(foot[0][i*2]))))throw new Error('جمع کل لیست مدارک انبار ناسازگار است');
+    }
+    const rows=[...groups.values()].map(g=>{
+      const {rooms,...r}=g;const boxLeft=r.boxIn-r.boxOut,kgLeft=r.kgIn-r.kgOut;
+      if(!r.inDate||boxLeft<0||kgLeft< -0.000001)throw new Error('موجودی منفی یا ورود نامشخص: '+r.contract+'/'+r.partition);
+      if(r.movements.some(m=>m.date<r.inDate))throw new Error('تاریخ خروج پیش از ورود: '+r.contract+'/'+r.partition);
+      return {...r,boxLeft,kgLeft:Math.max(0,kgLeft),room:rooms.size===1?[...rooms][0]:undefined,season:F.seasonBounds(date).year};
+    });
+    return {date,kind,rows,documents,totals};
+  }
+  function reconcileReports(reports) {
+    if(reports.length===1)return reports[0];
+    if(reports.length!==2||!reports.some(r=>r.kind==='cardex')||!reports.some(r=>r.kind==='documents'))throw new Error('برای تطبیق، یک کاردکس و یک لیست مدارک انبار انتخاب کنید');
+    const card=reports.find(r=>r.kind==='cardex'),docs=reports.find(r=>r.kind==='documents');
+    if(card.date!==docs.date||card.documents.size!==docs.documents.size||[...card.documents].some(([key,m])=>JSON.stringify(m)!==JSON.stringify(docs.documents.get(key))))throw new Error('تاریخ یا جزئیات مدارک دو گزارش یکسان نیست؛ ورود متوقف شد');
+    const byKey=new Map(docs.rows.map(r=>[r.contract+'/'+r.partition,r]));
+    return {...card,kind:'reconciled',rows:card.rows.map(r=>({...r,room:byKey.get(r.contract+'/'+r.partition)?.room})),verified:true};
   }
   function applyReport(rep, dry) {
     const st = { people: 0, add: 0, upd: 0, out: 0 }, made = new Map(), entries = [], seen = new Set();
@@ -218,18 +306,30 @@
       seen.add(k);
       if (![r.boxLeft,r.boxOut,r.boxIn].every(n=>n != null && F.whole(n)) || ![r.kgLeft,r.kgOut,r.kgIn].every(n=>n != null && F.nonnegative(n)) || r.boxLeft+r.boxOut !== r.boxIn || Math.abs(r.kgLeft+r.kgOut-r.kgIn)>0.01) throw new Error('مقادیر ورود، خروج و مانده ناسازگار: ' + k);
       const matches = existing.filter(l=>l.importKey===k);
+      const season=r.season??F.seasonBounds(rep.date).year;
+      if (r.inDate && (!F.validDate(r.inDate)||r.inDate>rep.date||r.lastOut&&(!F.validDate(r.lastOut)||r.lastOut<r.inDate||r.lastOut>rep.date)))throw new Error('تاریخ مدرک نامعتبر: '+k);
+      if (r.movements && LD.db.list('csLots').some(l=>!l.importKey&&LD.normalize(l.code)===r.contract&&(!l.partition||LD.normalize(l.partition)===r.partition)&&LD.normalize(F.personName(l.personId))===r.name))throw new Error('قرارداد دستی مشابه وجود دارد؛ ابتدا تطبیق دهید: '+k);
       if (matches.length > 1) throw new Error('قرارداد مبهم؛ ابتدا تطبیق دستی: ' + k);
       const ex = matches[0], left = r.boxLeft > 0 || r.kgLeft > 0;
       if (ex) {
-        if (LD.normalize(F.personName(ex.personId)) !== r.name || (ex.reportDate || ex.inDate) > rep.date || (ex.outDate && left)) throw new Error('قرارداد تکراری/قدیمی یا فصل دیگر؛ تطبیق دستی: ' + k);
+        if (LD.normalize(F.personName(ex.personId)) !== r.name || (ex.reportDate || ex.inDate) > rep.date || (ex.outDate && left) || (ex.importSeason??F.seasonBounds(ex.reportDate||ex.inDate)?.year)!==season) throw new Error('قرارداد تکراری/قدیمی یا فصل دیگر؛ تطبیق دستی: ' + k);
         if (!ex.stockOnly) {
           if (Number(ex.cartons||0)!==r.boxLeft || Number(ex.weightKg||0)!==r.kgLeft || (!ex.outDate && !left)) throw new Error('تغییر موجودی قرارداد کرایه‌دار نیازمند ثبت خروج واقعی است: ' + k);
           continue;
         }
         const patch = {id:ex.id, reportDate:rep.date, inCartons:r.boxIn, inKg:r.kgIn};
-        if (left) { patch.cartons=r.boxLeft; patch.weightKg=r.kgLeft; st.upd++; }
-        else if (!ex.outDate) { patch.outDate=rep.date; st.out++; }
-        entries.push(['csLots',patch]);
+        if(r.movements){
+          const history=r.movements.map(({id,type,date,box,kg})=>({id,type,date,box,kg}));
+          if(ex.importMovements?.some(m=>!history.some(n=>JSON.stringify(m)===JSON.stringify(n))))throw new Error('مدرک قبلی حذف یا تغییر کرده است؛ نیازمند تطبیق دستی: '+k);
+          Object.assign(patch,{importSeason:season,inDate:r.inDate,product:r.product,importMovements:history,reportVerified:!!rep.verified||!!(ex.reportVerified&&ex.reportDate===rep.date)});
+          if(r.room)patch.room=r.room;
+        }else if(ex.importMovements?.length&&(Number(ex.inKg)!==r.kgIn||Number(ex.inCartons)!==r.boxIn||(!ex.outDate&&(Number(ex.weightKg)!==r.kgLeft||Number(ex.cartons)!==r.boxLeft))))throw new Error('برای به‌روزرسانی این قرارداد از گزارش کامل مدارک استفاده کنید: '+k);
+        if (left) { patch.cartons=r.boxLeft; patch.weightKg=r.kgLeft; }
+        else if (!ex.outDate || r.lastOut && ex.outDate!==r.lastOut) { patch.outDate=r.lastOut||rep.date; if(!ex.outDate)st.out++; }
+        if(Object.entries(patch).some(([k,v])=>JSON.stringify(ex[k])!==JSON.stringify(v))){
+          if(left||ex.outDate)st.upd++;
+          entries.push(['csLots',patch]);
+        }
         continue;
       }
       if (!left && !r.kgIn && !r.boxIn) continue;
@@ -242,21 +342,21 @@
         made.set(r.name,pid);
       }
       st.add++;
-      entries.push(['csLots',{ personId:pid, code:r.contract, partition:r.partition, cartons:left?r.boxLeft:r.boxIn, weightKg:left?r.kgLeft:r.kgIn, inCartons:r.boxIn, inKg:r.kgIn, outDate:left?undefined:rep.date, importKey:k, reportDate:rep.date, stockOnly:true, product:'سیب', inDate:rep.date, basis:'kg', billing:'monthly', rate:0, note:'صرفاً موجودی گزارش؛ تاریخ ورود واقعی و کرایه نامشخص' }]);
+      entries.push(['csLots',{ personId:pid, code:r.contract, partition:r.partition, cartons:left?r.boxLeft:r.boxIn, weightKg:left?r.kgLeft:r.kgIn, inCartons:r.boxIn, inKg:r.kgIn, outDate:left?undefined:r.lastOut||rep.date, importKey:k, reportDate:rep.date, stockOnly:true, product:r.product||'سیب', inDate:r.inDate||rep.date, room:r.room, importSeason:r.season, importMovements:r.movements?.map(({id,type,date,box,kg})=>({id,type,date,box,kg})), reportVerified:!!rep.verified, basis:'kg', billing:'monthly', rate:0, note:r.movements?'موجودی و گردش مدارک انبار؛ کرایه و دریافت‌ها نیازمند تطبیق':'صرفاً موجودی گزارش؛ تاریخ ورود واقعی و کرایه نامشخص' }]);
     }
     // Missing rows are not proof of exit. No mutations until every row has passed.
     if (!dry) LD.db.putMany(entries);
     return st;
   }
-  LD.coldstoreImport = { parseReport, applyReport };
+  LD.coldstoreImport = { parseReport, applyReport, reconcileReports };
   const importReport = () => {
-    const i = h('input', { type: 'file', accept: '.xml,.xls', style: { display: 'none' } });
+    const i = h('input', { type: 'file', accept: '.xml,.xls', multiple:true, style: { display: 'none' } });
     i.addEventListener('change', async () => {
-      const file = i.files[0]; i.remove(); if (!file) return;
+      const files = [...i.files]; i.remove(); if (!files.length) return;
       let rep;
-      try { rep = parseReport(await file.text()); } catch (e) { LD.toast(e.message, 'warn'); return; }
+      try { if(files.length>2)throw new Error('حداکثر دو گزارش انبار را انتخاب کنید'); rep = reconcileReports(await Promise.all(files.map(async file=>parseReport(await file.text())))); } catch (e) { LD.toast(e.message, 'warn'); return; }
       let s; try { s = applyReport(rep, true); } catch (e) { LD.toast(e.message, 'warn'); return; }
-      const msg = `گزارش ${J.fmt(rep.date)} — ${LD.faNum(rep.rows.length)} ردیف، ${LD.fmt(LD.sum(rep.rows, (r) => r.kgLeft) / 1000, 1)} تن موجودی:\n`
+      const msg = (rep.verified?'دو گزارش با هم تطبیق داده شدند.\n':rep.kind==='documents'?'اطمینان یابید گزارش شامل تمام مدارک فصل است.\n':'') + (rep.documents?LD.faNum(rep.documents.size)+' مدرک و '+LD.faNum(new Set(rep.rows.map(r=>r.contract)).size)+' قرارداد؛ فقط موجودی، نه سند مالی.\n':'') + `گزارش ${J.fmt(rep.date)} — ${LD.faNum(rep.rows.length)} ردیف، ${LD.fmt(LD.sum(rep.rows, (r) => r.kgLeft) / 1000, 1)} تن موجودی:\n`
         + `${LD.faNum(s.people)} مشتری جدید، ${LD.faNum(s.add)} محموله صرفاً آماری جدید، ${LD.faNum(s.upd)} به‌روزرسانی، ${LD.faNum(s.out)} خروج کامل. وارد شود؟`;
       if (!(await ui.confirm(msg, 'ورود آمار', false))) return;
       try { applyReport(rep, false); } catch (e) { LD.toast(e.message, 'warn'); return; }
