@@ -297,6 +297,46 @@ LD.coldstore = (() => {
     }
     return {active,covered};
   }
+  // Review marks are view metadata only. An archive mark cannot exclude an
+  // active warning; eligibility is always computed again from actual evidence.
+  function reviewInbox(){
+    const {active,covered}=splitLegacyReviews(),snap=data().settings.csAccountingSnapshot,marks=data().settings;
+    let reportRows;
+    function decorate(i,isCovered){
+      const lots=(i.lotIds||[]).map(id=>LD.db.get('csLots',id)).filter(Boolean).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+      let evidence=null;
+      if(isCovered){
+        if(!reportRows)reportRows=accounts(i.year).rows;
+        const parts=new Set(lots.map(l=>code(l.partition)));
+        evidence=[snap.year,snap.stockDate,snap.receiptDate,snap.receiptFrom,snap.options,
+          reportRows.filter(r=>parts.has(r.code)).sort((a,b)=>a.code.localeCompare(b.code)).map(r=>[
+            r.code,r.name,r.contracts,r.products,r.initial,r.released,r.remaining,r.boxIn,r.boxOut,r.boxLeft,
+            r.movements,r.receipts,r.fee,r.paid,r.balance,r.terms,r.charges,r.boxCorrection])];
+      }
+      const g=i.group;
+      const fingerprint=JSON.stringify([i.key,i.date,i.reasons,lots,g?.paid,g?.balance,g?.unallocated,evidence]);
+      const mark=marks[field('reviewMark',i.key)];
+      const status=mark?.fingerprint===fingerprint&&mark.mode===(isCovered?'archive':'seen')?mark.mode:null;
+      return {...i,reviewFingerprint:fingerprint,reviewStatus:status,reviewDate:status?mark.updatedAt:null};
+    }
+    const a=active.map(i=>decorate(i,false)),c=covered.map(i=>decorate(i,true));
+    return {active:a,covered:c.filter(i=>i.reviewStatus!=='archive'),archived:c.filter(i=>i.reviewStatus==='archive')};
+  }
+  // All-or-nothing: validate the complete selection against current state,
+  // including after a sync or a confirmation dialog; do not write stale marks.
+  function markReviews(selection,mode){
+    if(!['seen','archive','restore'].includes(mode)||!Array.isArray(selection)||!selection.length||
+      new Set(selection.map(x=>x?.key)).size!==selection.length)return 'انتخاب اعلان معتبر نیست';
+    const inbox=reviewInbox(),allowed=mode==='archive'?inbox.covered:mode==='restore'?inbox.archived:inbox.active;
+    const map=new Map(allowed.map(i=>[i.key,i])),patch={};
+    for(const item of selection){
+      const fresh=map.get(item?.key);
+      if(!fresh||fresh.reviewFingerprint!==item?.reviewFingerprint)return 'وضعیت اعلان تغییر کرده است؛ دوباره بررسی کنید';
+      patch[field('reviewMark',fresh.key)]={id:fresh.key,mode:mode==='restore'?'none':mode,fingerprint:fresh.reviewFingerprint,updatedAt:LD.now()};
+    }
+    LD.db.setSettings(patch);
+    return null;
+  }
   function reservations(year=currentYear()){
     const a=accounts(year);
     return records('reservation').filter(p=>p.year===year).map(p=>{
@@ -337,5 +377,5 @@ LD.coldstore = (() => {
     write('allocation',JSON.stringify([r.key,t.src||'report',t.id]),{key:r.key,name:r.name,fingerprint:receiptFingerprint(t),allocation});return null;
   }
   function voidCharge(id){const r=records('charge').find(x=>x.id===id);if(r&&!r.void)write('charge',id,{...r,void:true});}
-  return {currentYear,code,key,records,source,reconcileCodes,legacyCodes,kgDays,accounts,reservations,saveReservation,saveTerms,saveCharge,voidCharge,allocateReceipt,saveProfile,saveBoxes,field,splitLegacyReviews};
+  return {currentYear,code,key,records,source,reconcileCodes,legacyCodes,kgDays,accounts,reservations,saveReservation,saveTerms,saveCharge,voidCharge,allocateReceipt,saveProfile,saveBoxes,field,splitLegacyReviews,reviewInbox,markReviews};
 })();

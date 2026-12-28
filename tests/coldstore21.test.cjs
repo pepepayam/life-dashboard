@@ -169,3 +169,41 @@ test('previous import failure remains active even when duplicate old contract al
  const s=C.splitLegacyReviews();
  assert.equal(s.covered.length,1);assert.equal(s.active.length,1);assert.equal(s.active[0].key,'import-issue');
 });
+
+test('archive and restore only resolved duplicates; seen active items remain open and urgent debt stays red',()=>{
+ const {C,d,r}=duplicateReviewFixture();
+ d.settings.csWarehouseImportIssue={date:'2026-10-04',message:'خطای ساختگی'};
+ const financial=()=>JSON.stringify([d.csLots,d.transactions,d.settings.csAccountingSnapshot,d.settings.csWarehouseImportIssue]);
+ const before=financial(),i=C.reviewInbox();
+ assert.equal(i.active.length,1);assert.equal(i.covered.length,1);assert.equal(i.archived.length,0);
+ assert.ok(C.markReviews([i.active[0]],'archive'));assert.equal(financial(),before);
+ assert.equal(C.markReviews([i.active[0]],'seen'),null);assert.equal(C.reviewInbox().active[0].reviewStatus,'seen');
+ assert.equal(C.markReviews(i.covered,'archive'),null);
+ assert.equal(C.reviewInbox().covered.length,0);assert.equal(C.reviewInbox().archived.length,1);
+ assert.equal(C.reviewInbox().active.length,1);assert.equal(r('1').alert,true);assert.equal(r('1').balance,10000);
+ assert.equal(C.markReviews(C.reviewInbox().archived,'restore'),null);
+ assert.equal(C.reviewInbox().covered.length,1);assert.equal(financial(),before);
+});
+test('stale or mixed selection refuses the whole archive batch; later mismatches reopen automatically',()=>{
+ const {C,d}=duplicateReviewFixture();
+ d.settings.csWarehouseImportIssue={date:'2026-10-04',message:'خطای ساختگی'};
+ const i=C.reviewInbox(),before=JSON.stringify(d);
+ assert.ok(C.markReviews([...i.covered,...i.active],'archive'));assert.equal(JSON.stringify(d),before);
+ assert.ok(C.markReviews([{...i.covered[0],reviewFingerprint:'stale'}],'archive'));assert.equal(JSON.stringify(d),before);
+ assert.equal(C.markReviews(i.covered,'archive'),null);assert.equal(C.reviewInbox().archived.length,1);
+ d.settings.csAccountingSnapshot.stockDate='2026-10-05';
+ assert.equal(C.reviewInbox().archived.length,0);assert.equal(C.reviewInbox().covered.length,1);
+ assert.ok(C.markReviews(i.covered,'archive'));
+ assert.equal(C.markReviews(C.reviewInbox().covered,'archive'),null);
+ d.settings.csAccountingSnapshot.productCodes.rows[0].boxLeft=3;
+ assert.equal(C.reviewInbox().archived.length,0);assert.equal(C.reviewInbox().active.length,2);
+});
+test('group archive works for multiple resolved contracts and does not write financial fields',()=>{
+ const f=duplicateReviewFixture(),{C,d,stock,options}=f;
+ stock.rows[1].contract='101';d.csLots[1].code='101';d.csLots[1].importKey='101/2';
+ d.settings.csAccountingSnapshot.productCodes=C.reconcileCodes(stock,{rows:[]},options,1405);
+ const i=C.reviewInbox(),before=JSON.stringify([d.csLots,d.transactions,d.settings.csAccountingSnapshot]);
+ assert.equal(i.covered.length,2);assert.equal(C.markReviews(i.covered,'archive'),null);
+ assert.equal(C.reviewInbox().archived.length,2);assert.equal(C.reviewInbox().covered.length,0);
+ assert.equal(JSON.stringify([d.csLots,d.transactions,d.settings.csAccountingSnapshot]),before);
+});

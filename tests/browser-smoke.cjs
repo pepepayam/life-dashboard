@@ -442,6 +442,40 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
       await page.setViewportSize({width,height:844});
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'code editor horizontal overflow at '+width);
     }
+    // Review inbox: fresh isolated synthetic records; no production data.
+    const beforeReview=await page.evaluate(()=>{
+      LD.todayISO=()=> '2026-12-26';
+      const d=LD.state.data, C=LD.coldstore, name='باغدار بایگانی ساختگی', personId='qa-review-archive';
+      d.people.push({id:personId,name,role:'customer'});
+      const rows=['701','702'].map((partition,i)=>({contract:String(9870+i),partition,name,product:'سیب',kgIn:100,kgOut:60,kgLeft:40,boxIn:10,boxOut:6,boxLeft:4,
+        movements:[{id:'in'+i,type:'ورود',date:'2026-10-01',kg:100,box:10},{id:'out'+i,type:'خروج',date:'2026-10-02',kg:60,box:6}]}));
+      const options={unit:'toman',partition:'yes',grade1:100,grade2:50,grape:100,dateRate:25,generic:'grade1',early:'yes'};
+      d.settings.csAccountingSnapshot={year:1405,stockDate:'2026-10-03',receiptDate:'2026-10-03',receiptFrom:'2026-09-01',options,rows:[],pending:[],sourceReceipts:[],productCodes:C.reconcileCodes({rows},{rows:[]},options,1405)};
+      d.csLots.push(...rows.map((r,i)=>({id:'qa-review-lot'+i,personId,code:r.contract,partition:r.partition,product:r.product,inDate:'2026-10-01',reportDate:'2026-10-02',importSeason:1405,
+        stockOnly:true,importKey:r.contract+'/'+r.partition,weightKg:40,inKg:100,cartons:4,inCartons:10,rate:0,billing:'monthly',basis:'kg',importMovements:r.movements})));
+      d.settings.csWarehouseImportIssue={date:'2026-10-04',message:'خطای باز ساختگی'};
+      LD.router.go('coldstore-review');
+      return JSON.stringify([d.csLots,d.transactions,d.settings.csAccountingSnapshot]);
+    });
+    await page.getByRole('button',{name:/سوابق تطبیق‌یافته \(/}).click();
+    const duplicate=page.locator('.review-item').filter({hasText:'باغدار بایگانی ساختگی'});
+    assert.equal(await duplicate.count(),2);
+    await page.getByRole('button',{name:'بایگانی همه موارد تطبیق‌یافته',exact:true}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'بایگانی همه',exact:true}).click();
+    await page.getByRole('button',{name:/^بایگانی \(/}).click();
+    assert.equal(await duplicate.count(),2);
+    await duplicate.first().getByRole('button',{name:'بازگرداندن به سوابق تطبیق‌یافته'}).click();
+    assert.equal(await duplicate.count(),1);
+    await page.getByRole('button',{name:/^باز \(/}).click();
+    const importWarning=page.locator('.review-item').filter({hasText:'خطای باز ساختگی'});
+    await importWarning.getByRole('button',{name:'مشاهده شد (باز بماند)'}).click();
+    assert.match(await importWarning.innerText(),/مشاهده‌شده؛ باز/);
+    assert.equal(await page.evaluate(()=>JSON.stringify([LD.state.data.csLots,LD.state.data.transactions,LD.state.data.settings.csAccountingSnapshot])),beforeReview);
+    assert.equal(await page.evaluate(()=>LD.coldstore.accounts(1405).rows.filter(r=>['701','702'].includes(r.code)&&r.alert).length),2);
+    for(const width of [320,390,1280]){
+      await page.setViewportSize({width,height:844});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'review inbox horizontal overflow at '+width);
+    }
     console.log(engine+' dedicated code editor, saved metadata, search and unmodified source records validated offline');
     console.log(engine+' new product-code views and capacity reservation form validated offline');
     console.log(engine+' independent accounting snapshot and search validated offline');

@@ -237,7 +237,7 @@ test('review card mounts actionable accounting-code rows and saves box correctio
   assert.equal(JSON.stringify(d.settings.csAccountingSnapshot),before);
 });
 
-test('duplicate legacy notifications are discoverable without write actions; active import warning is still shown',async()=>{
+test('review inbox supports seen, individual archive and restore without changing financial data',async()=>{
  const {LD,Node,load}=fixture(),d=LD.state.data;load('coldstore');load('coldstore-ui');
  const name='باغدار ساختگی';
  d.people=[{id:'p',name}];
@@ -247,12 +247,21 @@ test('duplicate legacy notifications are discoverable without write actions; act
  d.settings.csAccountingSnapshot={year:1405,stockDate:'2026-10-03',receiptDate:'2026-10-03',receiptFrom:'2026-09-01',options,productCodes:LD.coldstore.reconcileCodes(stock,{rows:[]},options,1405)};
  d.csLots=[{id:'l',personId:'p',code:'42',partition:'1',product:'سیب',inDate:'2026-10-01',stockOnly:true,importKey:'42/1',importSeason:1405,reportDate:'2026-10-02',inKg:100,weightKg:40,cartons:4,rate:0,billing:'monthly',basis:'kg',importMovements:movements}];
  d.settings.csWarehouseImportIssue={date:'2026-10-04',message:'گزارش نامعتبر ساختگی'};
- const before=JSON.stringify(d),out=new Node('div');LD.pages['coldstore-review'].render(out);
- const btn=out.querySelectorAll('button').find(b=>b.textContent.includes('سوابق تطبیق‌یافته'));
- assert.ok(btn);assert.equal(out.querySelectorAll('.review-item').length,1);
+ const financial=()=>JSON.stringify({lots:d.csLots,transactions:d.transactions,snapshot:d.settings.csAccountingSnapshot,issue:d.settings.csWarehouseImportIssue});
+ const before=financial(),out=new Node('div');LD.pages['coldstore-review'].render(out);
+ const btn=t=>out.querySelectorAll('button').find(b=>b.textContent.startsWith(t));
+ assert.equal(out.querySelectorAll('.review-item').length,1);
  assert.match(out.querySelector('.review-item').textContent,/گزارش نامعتبر ساختگی/);
- await btn.click();assert.match(out.querySelector('.review-item').textContent,/باغدار ساختگی/);
- assert.equal(out.querySelector('.review-item').querySelectorAll('button').length,0);
- await btn.click();assert.match(out.querySelector('.review-item').textContent,/گزارش نامعتبر ساختگی/);
- assert.equal(JSON.stringify(d),before);
+ await btn('مشاهده شد (باز بماند)').click();
+ assert.match(out.querySelector('.review-item').textContent,/مشاهده‌شده؛ باز/);
+ await btn('سوابق تطبیق‌یافته').click();assert.match(out.querySelector('.review-item').textContent,/باغدار ساختگی/);
+ assert.equal(out.querySelector('.review-item').querySelectorAll('button').length,1);
+ await btn('بررسی شد؛ بایگانی').click();assert.equal(out.querySelectorAll('.review-item').length,0);
+ await btn('بایگانی (').click();assert.match(out.querySelector('.review-item').textContent,/بایگانی‌شده/);
+ await btn('بازگرداندن به سوابق تطبیق‌یافته').click();assert.equal(out.querySelectorAll('.review-item').length,0);
+ await btn('سوابق تطبیق‌یافته').click();
+ await btn('بایگانی همه موارد تطبیق‌یافته').click();
+ await btn('بایگانی (').click();assert.equal(out.querySelectorAll('.review-item').length,1);
+ await btn('باز (').click();assert.match(out.querySelector('.review-item').textContent,/گزارش نامعتبر ساختگی/);
+ assert.equal(financial(),before);
 });
