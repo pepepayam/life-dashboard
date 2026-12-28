@@ -2,6 +2,8 @@
 'use strict';
 LD.updates = (() => {
   const version = '۱۹';
+  // Report the code actually loaded in this tab, not the waiting worker.
+  const tabTitle = page => 'نسخه '+version+' | داشبورد زندگی'+(page&&page!=='داشبورد'?' — '+page:'');
   let registration, started=false, ready=false, switched=false, applying=false, lastCheck=0, checkJob, previous, finishActivation;
   const watched=new WeakSet();
   let banner, message, action;
@@ -109,5 +111,5 @@ LD.updates = (() => {
       window.addEventListener('online',()=>check(true));
     }catch(_) { /* offline first load / unsupported service worker */ }
   }
-  return {start,check,version};
+  return {start,check,version,tabTitle};
 })();

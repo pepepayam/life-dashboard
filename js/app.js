@@ -17,6 +17,7 @@ LD.app = (() => {
 
   /* ---------- صفحه ورود ---------- */
   const gate = (content) => {
+    document.title = LD.updates.tabTitle();
     document.getElementById('app').hidden = true;
     const g = document.getElementById('gate');
     g.hidden = false; g.innerHTML = '';

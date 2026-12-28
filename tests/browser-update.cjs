@@ -3,9 +3,15 @@ const assert=require('node:assert/strict');
 const {createPreview}=require('../tools/preview.cjs');
 const playwright=require('playwright');
 const engine=process.env.QA_BROWSER||'chromium';
-const version='qa-v19-urgent-contract-codes', next='qa-v20-synthetic-only';
+const version='qa-v19-urgent-contract-codes-tab-title', next='qa-v20-synthetic-only';
 let release=false;
-const server=createPreview({assetTransform:(name,bytes)=>release&&name==='sw.js'?bytes.toString().replace(version,next):bytes});
+const server=createPreview({assetTransform:(name,bytes)=>{
+  if(!release)return bytes;
+  if(name==='sw.js')return bytes.toString().replace(version,next);
+  if(name==='index.html')return bytes.toString().replace('نسخه ۱۹ | داشبورد زندگی','نسخه ۲۰ | داشبورد زندگی');
+  if(name==='js/updates.js')return bytes.toString().replace("const version = '۱۹'","const version = '۲۰'");
+  return bytes;
+}});
 (async()=>{
  let browser;
  try{
@@ -16,6 +22,7 @@ const server=createPreview({assetTransform:(name,bytes)=>release&&name==='sw.js'
   await context.route(url=>url.origin!==origin,r=>r.abort());
   const page=await context.newPage();
   await page.goto(origin);
+  assert.equal(await page.title(),'نسخه ۱۹ | داشبورد زندگی');
   await page.getByRole('button',{name:/فقط همین دستگاه/}).click();
   await page.getByPlaceholder('رمز عبور',{exact:true}).fill('Synthetic-update-123!');
   await page.getByPlaceholder('تکرار رمز عبور',{exact:true}).fill('Synthetic-update-123!');
@@ -29,6 +36,7 @@ const server=createPreview({assetTransform:(name,bytes)=>release&&name==='sw.js'
   release=true;
   await page.evaluate(()=>LD.updates.check(true));
   await page.locator('#update-notice').waitFor();
+  assert.equal(await page.title(),'نسخه ۱۹ | داشبورد زندگی');
   assert.equal(await page.evaluate(()=>LD.db.list('transactions')[0].amount),654321);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   // A failed durable checkpoint must not activate or reload the waiting worker.
@@ -45,16 +53,19 @@ const server=createPreview({assetTransform:(name,bytes)=>release&&name==='sw.js'
   await page.evaluate(()=>{LD.state.saving=false;});
   await page.getByRole('button',{name:'به‌روزرسانی',exact:true}).click();
   await page.getByRole('heading',{name:'ورود',exact:true}).waitFor();
+  assert.equal(await page.title(),'نسخه ۲۰ | داشبورد زندگی');
   // The second tab is not reloaded automatically.
   await other.locator('#update-notice').waitFor();
   assert.equal(await other.getByRole('heading',{name:'ورود',exact:true}).isVisible(),true);
+  assert.equal(await other.title(),'نسخه ۱۹ | داشبورد زندگی');
   await page.getByPlaceholder('رمز عبور',{exact:true}).fill('Synthetic-update-123!');
   await page.getByRole('button',{name:'باز کردن',exact:true}).click();
   await page.locator('.balance-card').waitFor();
   assert.equal(await page.evaluate(()=>LD.db.list('transactions')[0].amount),654321);
-  assert.equal(await page.evaluate(async()=>{const ks=await caches.keys();return ks.includes('lifedashboard-/-'+ 'qa-v20-synthetic-only')&&!ks.includes('lifedashboard-/-qa-v19-urgent-contract-codes');}),true);
+  assert.equal(await page.evaluate(async()=>{const ks=await caches.keys();return ks.includes('lifedashboard-/-'+ 'qa-v20-synthetic-only')&&!ks.includes('lifedashboard-/-qa-v19-urgent-contract-codes-tab-title');}),true);
   await new Promise(r=>{server.close(r);server.closeAllConnections();});
   await page.goto(origin+'/index.html');
+  assert.equal(await page.title(),'نسخه ۲۰ | داشبورد زندگی');
   await page.getByPlaceholder('رمز عبور',{exact:true}).fill('Synthetic-update-123!');
   await page.getByRole('button',{name:'باز کردن',exact:true}).click();
   await page.locator('.balance-card').waitFor();

@@ -94,7 +94,7 @@ test('transaction pagination makes more than 500 existing records accessible',as
 });
 test('asset paths and PWA RTL and offline cache preserved, responsive overrides screen-only',()=>{
   const html=source('index.html'),css=source('styles.css'),sw=source('sw.js'),manifest=JSON.parse(source('manifest.webmanifest'));
-  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v19-urgent-contract-codes/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
+  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v19-urgent-contract-codes-tab-title/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
 });
 test('dashboard and built-in report routes render using production UI with synthetic data',()=>{
   const {LD,Node}=fixture();
@@ -179,4 +179,15 @@ test('accounting contract codes highlight only urgent alerts, in dashboard and f
   assert.deepEqual(LD.accountingSnapshotPanel(true).querySelectorAll('.urgent-contract-code').map(c=>c.textContent),['۸']);
   rows[0].paid=200;rows[0].balance=800;rows[0].alert=true;
   assert.equal(JSON.stringify(d),before);
+});
+
+test('tab title displays loaded release on gate and all routes; static HTML agrees',()=>{
+  const {LD,load}=fixture();load('updates');
+  const v=LD.updates.version,base='نسخه '+v+' | داشبورد زندگی';
+  assert.ok(source('index.html').includes('<title>'+base+'</title>'));
+  assert.equal(LD.updates.tabTitle(),base);
+  assert.equal(LD.updates.tabTitle('داشبورد'),base);
+  assert.equal(LD.updates.tabTitle('سردخانه'),base+' — سردخانه');
+  assert.match(source('js/ui.js'),/document\.title = LD\.updates\.tabTitle\(page\.title\)/);
+  assert.match(source('js/app.js'),/document\.title = LD\.updates\.tabTitle\(\)/);
 });

@@ -354,7 +354,7 @@ LD.ui = (() => {
       main.innerHTML = '';
       document.querySelectorAll('[data-nav]').forEach(a=>{const active=a.dataset.nav===this.current || (this.current==='loans'&&a.dataset.nav==='debts'); a.classList.toggle('active',active); if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
       document.getElementById('page-title').textContent = page.title;
-      document.title = page.title + ' — داشبورد زندگی';
+      document.title = LD.updates.tabTitle(page.title);
       LD.chart.hideTip();
       try { page.render(main, rest.map(decodeURIComponent)); } catch (e) { console.error(e); main.append(h('div.empty.err', 'خطا در نمایش صفحه: ' + e.message)); }
       if(LD.app?.closeMenu)LD.app.closeMenu(false); else document.body.classList.remove('nav-open');

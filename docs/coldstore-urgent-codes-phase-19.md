@@ -6,3 +6,8 @@
 - Accounting snapshot reflects imported receipt report dates; import updated reports to refresh status.
 - Synthetic UI coverage checks urgent, half, settled, unresolved and search results; browser smoke checks red rendering.
 - Increment PWA version/cache to 19; publication only after owner approval.
+
+## Browser tab release number
+- Version 19 appears first in the title of every browser tab (including locked/login pages); the route title follows the app name.
+- The title comes from the actual loaded release, not a waiting service worker. The static HTML title is verified against the JavaScript release constant.
+- Synthetic upgrade tests verify stale tabs stay on 19, the explicitly upgraded tab shows 20 and offline restart reports the cached release.
