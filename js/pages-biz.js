@@ -234,7 +234,7 @@
       ui.kpi('دریافت بدون تخصیص',LD.money(t.unallocated)));
   };
   const contractTable=rows=>ui.table({rows,onRow:g=>LD.pages.coldstore.contractStatement(g.key),empty:'قراردادی یافت نشد',cols:[
-    {label:'قرارداد',get:g=>LD.faNum(g.code||'—')},{label:'مشتری',get:g=>F.personName(g.personId)},
+    {label:'قرارداد',get:g=>LD.collectionCode(g.code,g.alert,g.accountBalance===null)},{label:'مشتری',get:g=>F.personName(g.personId)},
     {label:'فصل',get:g=>LD.faNum(g.year)},
     ...[['initial','وزن اولیه'],['released','خروج'],['remaining','مانده (کیلو)']].map(([k,label])=>({label,num:true,get:g=>g.weightUnknown?'نامشخص':LD.fmt(g[k],3)})),
     {label:'حق‌الحفاظ',num:true,get:g=>g.fee===null?(g.quote?'برآورد '+LD.money(g.quote.amount):'نامشخص'):LD.money(g.fee)},
@@ -345,10 +345,11 @@
       h('p',r.product+' '+r.grade+' · پارتیشن '+r.parts.map(LD.faNum).join('، ')),
       ui.table({rows:r.receipts,empty:'در گزارش دریافت تا تاریخ فوق ثبت نشده',cols:[{label:'شماره',get:x=>LD.faNum(x.id)},{label:'تاریخ',get:x=>J.fmt(x.date)},{label:'شرح',get:x=>x.desc},{label:'تومان',num:true,get:x=>LD.money(x.amount)}]}))});
     const table=rows=>ui.table({rows,onRow:details,empty:'موردی یافت نشد',cols:[
-      {label:'قرارداد',get:r=>LD.faNum(r.code)},{label:'مشتری',get:r=>r.name},{label:'خروج',get:r=>LD.fmt(r.ratio*100,1)+'٪'},
+      {label:'قرارداد',get:r=>LD.collectionCode(r.code,r.alert,r.balance===null)},{label:'مشتری',get:r=>r.name},{label:'خروج',get:r=>LD.fmt(r.ratio*100,1)+'٪'},
       {label:'مانده وزن',num:true,get:r=>LD.fmt(r.remaining)},{label:'حق‌الحفاظ',num:true,get:r=>money(r.fee)},{label:'دریافت',num:true,get:r=>money(r.paid)},{label:'مطالبه',num:true,get:r=>money(r.balance)}]});
     const body=h('div',h('p.warn','گزارش مستقل نرم‌افزار حسابداری — موجودی '+J.fmt(s.stockDate)+'، دریافت تا '+J.fmt(s.receiptDate)+'؛ با دفتر مالی داشبورد جمع نمی‌شود. برای دریافت جدید گزارش تازه وارد کنید.'),
       h('div.kpis.sm',ui.kpi('قرارداد',LD.fmt(s.rows.length)),ui.kpi('مانده کل قراردادها',LD.money(sum(s.rows,'balance'))),ui.kpi('دریافت تخصیص‌یافته',LD.money(sum(s.rows,'paid'))),ui.kpi('مازاد دریافت',LD.money(sum(s.rows,'overpaid'))),ui.kpi('هشدار خروج بیش از نصف',LD.fmt(due.length)),ui.kpi('مطالبات هشدارها',LD.money(sum(due,'balance'))),ui.kpi('نیازمند رسیدگی',LD.fmt(s.rows.filter(r=>r.balance===null).length+s.pending.length))));
+    body.append(h('p.small.muted','کد قرمز: خروج بیش از نصف وزن اولیه و حق‌الحفاظ تسویه‌نشده یا نیازمند تطبیق.'));
     if(compact)body.append(table(due.slice().sort((a,b)=>(b.balance??0)-(a.balance??0))),h('a.link',{href:'#/coldstore',onclick:()=>sessionStorage.setItem('ld.cstab','accounting')},'همه قراردادهای حسابداری'));
     else{
       const input=h('input.search',{type:'search','aria-label':'جستجوی قراردادهای حسابداری',placeholder:'نام مشتری یا شماره قرارداد…'}),out=h('div');

@@ -94,7 +94,7 @@ test('transaction pagination makes more than 500 existing records accessible',as
 });
 test('asset paths and PWA RTL and offline cache preserved, responsive overrides screen-only',()=>{
   const html=source('index.html'),css=source('styles.css'),sw=source('sw.js'),manifest=JSON.parse(source('manifest.webmanifest'));
-  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v18-safe-update/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
+  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v19-urgent-contract-codes/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
 });
 test('dashboard and built-in report routes render using production UI with synthetic data',()=>{
   const {LD,Node}=fixture();
@@ -154,4 +154,29 @@ test('review page renders grouped actionable items and search without touching d
   const input=out.querySelector('input.search');input.value='مشتری تستی';await input.fire('input');
   assert.equal(out.querySelectorAll('.review-item').length,1);
   assert.match(out.textContent,/مشتری تستی/);assert.equal(JSON.stringify(d),before);
+});
+
+test('accounting contract codes highlight only urgent alerts, in dashboard and full report, without changing data',async()=>{
+  const {LD}=fixture(),d=LD.state.data;
+  const common={name:'مشتری ساختگی',product:'سیب',parts:['1'],initial:100,fee:1000,overpaid:0,receipts:[]};
+  const rows=[
+    {...common,code:'5',released:60,remaining:40,ratio:.6,paid:200,balance:800,alert:true},
+    {...common,code:'6',released:50,remaining:50,ratio:.5,paid:0,balance:1000,alert:false},
+    {...common,code:'7',released:75,remaining:25,ratio:.75,paid:1000,balance:0,alert:false},
+    {...common,code:'8',released:80,remaining:20,ratio:.8,paid:0,balance:null,alert:true},
+  ];
+  d.settings.csAccountingSnapshot={rows,pending:[],stockDate:'2026-12-26',receiptDate:'2026-12-26'};
+  const before=JSON.stringify(d);
+  for(const panel of [LD.coldstoreCollectionPanel(),LD.accountingSnapshotPanel(false)]){
+    const codes=panel.querySelectorAll('.urgent-contract-code');
+    assert.deepEqual(codes.map(c=>c.textContent).sort(),['۵','۸']);
+    assert.match(codes.find(c=>c.textContent==='۸').getAttribute('aria-label'),/تطبیق مبلغ/);
+  }
+  const full=LD.accountingSnapshotPanel(false),search=full.querySelector('input.search');
+  search.value='۶';await search.fire('input');
+  assert.equal(full.querySelectorAll('.urgent-contract-code').length,0);
+  rows[0].paid=1000;rows[0].balance=0;rows[0].alert=false;
+  assert.deepEqual(LD.accountingSnapshotPanel(true).querySelectorAll('.urgent-contract-code').map(c=>c.textContent),['۸']);
+  rows[0].paid=200;rows[0].balance=800;rows[0].alert=true;
+  assert.equal(JSON.stringify(d),before);
 });

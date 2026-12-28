@@ -1,0 +1,8 @@
+# Version 19 — coldstore urgent contract visibility
+- Show the contract code in red wherever the dashboard collection alerts or accounting/contract statement tables show an existing collection alert.
+- Keep accounting snapshots and internal ledgers separated. No code-only cross-matching, no changes to contracts, receipts, fee calculations, or sync data.
+- Existing strict threshold: more than half the initial weight released; positive or unknown balance. Exact half and fully settled contracts are not highlighted. Unknown amounts require reconciliation before demanding payment.
+- Persian digits retained, accessible status label and high-contrast colors for light/dark themes; existing mobile layout retained.
+- Accounting snapshot reflects imported receipt report dates; import updated reports to refresh status.
+- Synthetic UI coverage checks urgent, half, settled, unresolved and search results; browser smoke checks red rendering.
+- Increment PWA version/cache to 19; publication only after owner approval.

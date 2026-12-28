@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {createPreview}=require('../tools/preview.cjs');
 const playwright=require('playwright');
 const engine=process.env.QA_BROWSER||'chromium';
-const version='qa-v18-safe-update', next='qa-v19-synthetic-only';
+const version='qa-v19-urgent-contract-codes', next='qa-v20-synthetic-only';
 let release=false;
 const server=createPreview({assetTransform:(name,bytes)=>release&&name==='sw.js'?bytes.toString().replace(version,next):bytes});
 (async()=>{
@@ -52,7 +52,7 @@ const server=createPreview({assetTransform:(name,bytes)=>release&&name==='sw.js'
   await page.getByRole('button',{name:'باز کردن',exact:true}).click();
   await page.locator('.balance-card').waitFor();
   assert.equal(await page.evaluate(()=>LD.db.list('transactions')[0].amount),654321);
-  assert.equal(await page.evaluate(async()=>{const ks=await caches.keys();return ks.includes('lifedashboard-/-'+ 'qa-v19-synthetic-only')&&!ks.includes('lifedashboard-/-qa-v18-safe-update');}),true);
+  assert.equal(await page.evaluate(async()=>{const ks=await caches.keys();return ks.includes('lifedashboard-/-'+ 'qa-v20-synthetic-only')&&!ks.includes('lifedashboard-/-qa-v19-urgent-contract-codes');}),true);
   await new Promise(r=>{server.close(r);server.closeAllConnections();});
   await page.goto(origin+'/index.html');
   await page.getByPlaceholder('رمز عبور',{exact:true}).fill('Synthetic-update-123!');

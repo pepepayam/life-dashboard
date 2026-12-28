@@ -81,6 +81,13 @@ LD.pages = LD.router.pages;
       onSave:v=>{const e=F.setCollectionFee(g.key,g.fingerprint,v.amount,!!quote);if(e){LD.toast(e,'warn');return false;}LD.toast('مبلغ تطبیق داده شد');LD.router.refresh();}});
   };
 
+  // Present each ledger's own collection alert; never match unrelated contracts by code.
+  LD.collectionCode = (code, urgent, uncertain=false) => {
+    const label=LD.faNum(code||'—');
+    if(!urgent||!code)return label;
+    const status=uncertain?'رسیدگی فوری و تطبیق مبلغ':'پیگیری فوری حق‌الحفاظ';
+    return h('span.urgent-contract-code',{title:status,'aria-label':'قرارداد '+label+' — '+status},label);
+  };
   LD.coldstoreCollectionPanel = () => {
     const groups=F.coldstoreCollection(), due=groups.filter(g=>g.alert), unknown=groups.filter(g=>g.weightUnknown);
     const cat=LD.db.list('categories').find(c=>c.unitId==='coldstore'&&c.type==='income'&&LD.normalize(c.name)==='کرایه نگهداری');
@@ -90,7 +97,7 @@ LD.pages = LD.router.pages;
       h('div.card-head',h('h3',LD.state.data.settings.csAccountingSnapshot?'هشدار دفتر داخلی داشبورد':'هشدار حق‌الحفاظ سردخانه'),ui.badge(LD.faNum(due.length)+' مورد',due.length?'bad':'good')),
       h('div.card-body',h('p.small.muted','فقط خروج تجمعی بیش از نصف وزن اولیه قرارداد؛ خروج دقیقاً ۵۰٪ مشمول هشدار نیست.'),
         due.length?h('div.collection-list',due.map(g=>h('article.collection-row',
-          h('div.collection-title',h('b',label(g)),ui.badge(g.review?'نیازمند تطبیق':'پیگیری دریافت',g.review?'warn':'bad')),
+          h('div.collection-title',h('b',F.personName(g.personId),' · ',g.code?['قرارداد ',LD.collectionCode(g.code,g.alert,g.balance===null)]:g.lots[0].product||'محموله',' · ',LD.faNum(g.year)+'–'+LD.faNum(g.year+1)),ui.badge(g.review?'نیازمند تطبیق':'پیگیری دریافت',g.review?'warn':'bad')),
           h('div.collection-progress',h('span','خروج '+LD.fmt(g.ratio*100,3)+'٪'),h('span.muted','مانده '+LD.fmt(g.remaining,3)+' کیلوگرم')),
           h('div.progress.warn',h('span',{style:{width:Math.min(100,g.ratio*100)+'%'}})),
           h('p.small', 'ورود '+LD.fmt(g.initial,3)+' · خروج '+LD.fmt(g.released,3)+' کیلوگرم'),

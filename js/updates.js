@@ -1,7 +1,7 @@
 /* PWA release lifecycle: never reload a live session without an explicit click. */
 'use strict';
 LD.updates = (() => {
-  const version = '۱۸';
+  const version = '۱۹';
   let registration, started=false, ready=false, switched=false, applying=false, lastCheck=0, checkJob, previous, finishActivation;
   const watched=new WeakSet();
   let banner, message, action;

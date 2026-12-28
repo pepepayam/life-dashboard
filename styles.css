@@ -722,3 +722,15 @@ input.invalid { border-color: var(--bad); }
 .update-notice .btn { min-height:44px; flex:0 0 auto; }
 @media (max-width:900px) { .update-notice { bottom:calc(84px + env(safe-area-inset-bottom)); inset-inline:10px; } }
 @media print { .update-notice { display:none!important; } }
+
+/* Collection priority: a distinct red code, including mobile table layouts. */
+.urgent-contract-code {
+  display: inline-block; color: #b42323; background: #fff0f0;
+  border: 1px solid currentColor; border-radius: 7px; padding: 2px 7px;
+  font-weight: 800; line-height: 1.4; font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+:root[data-theme="dark"] .urgent-contract-code { color: #ffaaaa; background: #3a1a1a; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .urgent-contract-code { color: #ffaaaa; background: #3a1a1a; }
+}
