@@ -25,10 +25,12 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     assert.equal(await page.title(),'نسخه ۲۱ | داشبورد زندگی');
     await page.getByRole('button',{name:/فقط همین دستگاه/}).click();
     await page.getByRole('heading',{name:'ساخت داشبورد جدید'}).waitFor();
+    await page.waitForFunction(()=>document.activeElement===document.querySelector('#gate input[placeholder="رمز عبور"]'));
+    await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
     await page.getByPlaceholder('رمز عبور',{exact:true}).fill('Synthetic-local-only-123!');
     await page.getByPlaceholder('تکرار رمز عبور',{exact:true}).fill('Synthetic-local-only-123!');
     await page.getByRole('button',{name:'ساخت',exact:true}).click();
-    await page.locator('.balance-card').waitFor();
+    try{await page.locator('.balance-card').waitFor();}catch(e){throw Error('Initial setup: '+await page.locator('#gate .err').allTextContents()+'; '+errors.join('; ')+'; '+e.message);}
     assert.equal(await page.title(),'نسخه ۲۱ | داشبورد زندگی');
     assert.equal(await page.evaluate(()=>LD.state.backend),'local');
     assert.equal(await page.evaluate(()=>document.body.dataset.trial),'local');
@@ -393,11 +395,19 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.getByRole('button',{name:'رزرو ظرفیت',exact:true}).click();
     await page.getByLabel('فصل کاری سردخانه').selectOption(String(await page.evaluate(()=>LD.coldstore.currentYear())));
     await page.getByRole('button',{name:'+ پیش‌قرارداد',exact:true}).click();
+    await page.getByRole('dialog').getByRole('heading',{name:'پیش‌قرارداد و رزرو ظرفیت'}).waitFor();
+    await page.waitForFunction(()=>document.activeElement?.closest('.modal'));
     await fld('personId').locator('select').selectOption(pid);
     await fld('reservedKg').locator('input').fill('۱۰۰۰۰۰');
     await fld('codes').locator('input').fill('۹۹، ۹۸');
+    await fld('year').locator('input').fill(String(await page.evaluate(()=>LD.coldstore.currentYear())));
+    await fld('date').locator('input').fill(await page.evaluate(()=>LD.J.fmt(LD.todayISO())));
+    await fld('status').locator('select').selectOption('open');
+    assert.equal(await fld('personId').locator('select').inputValue(),pid);
+    assert.equal(await fld('reservedKg').locator('input').inputValue(),'۱۰۰۰۰۰');
+    assert.equal(await fld('codes').locator('input').inputValue(),'۹۹، ۹۸');
     await page.getByRole('dialog').getByRole('button',{name:'ذخیره',exact:true}).click();
-    await page.locator('.modal-back').waitFor({state:'detached'});
+    try{await page.locator('.modal-back').waitFor({state:'detached'});}catch(e){throw Error('Reservation form errors: '+await page.locator('.form-error,.toast').allTextContents()+'; '+errors.join('; ')+'; '+e.message);}
     assert.equal(await page.evaluate(()=>LD.coldstore.reservations(LD.coldstore.currentYear())[0].originalKg),100000);
     for(const width of [320,390,1280]){
       await page.setViewportSize({width,height:844});

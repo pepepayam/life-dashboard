@@ -9,7 +9,7 @@
   const getYear=()=>Number(sessionStorage.getItem('ld.cs21.year'))||C.currentYear();
   const selectYear=()=>h('select',{'aria-label':'فصل کاری سردخانه',onchange:e=>{sessionStorage.setItem('ld.cs21.year',e.target.value);LD.router.refresh();}},[...new Set([getYear(),C.currentYear(),C.currentYear()-1,C.currentYear()+1,...C.records('reservation').map(r=>r.year),...Object.values(LD.state.data.settings).filter(r=>r&&typeof r==='object'&&Array.isArray(r.rows)&&r.stockDate).map(r=>r.year)])].filter(Number.isInteger).sort((a,b)=>b-a).map(y=>h('option',{value:y,selected:y===getYear()},LD.faNum(y)+'–'+LD.faNum(y+1))));
   const refresh=()=>LD.router.refresh();
-  const save=fn=>v=>{const e=fn(v);if(e){LD.toast(e,'warn');return false;}refresh();return true;};
+  const save=fn=>v=>{const e=fn(v);if(e)throw new Error(e);refresh();return true;};
   function reservationForm(year,p){
     return ui.form({title:p?'ویرایش پیش‌قرارداد':'پیش‌قرارداد و رزرو ظرفیت',value:p?{...p,codes:p.codes.join('، ')}:{year,date:LD.todayISO(),status:'open'},fields:[
       {k:'personId',label:'باغدار',type:'ref',ref:'people',filter:p=>p.role==='customer',required:true},
