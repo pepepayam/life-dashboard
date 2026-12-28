@@ -309,6 +309,80 @@ LD.fin = {
     const qty = lot.basis === 'carton' ? Number(lot.cartons) || 0 : lot.basis === 'fixed' ? 1 : Number(lot.weightKg) || 0;
     return { days, months, fee: Math.round((Number(lot.rate) || 0) * qty * months) };
   },
+  // A missing/zero legacy rate is not evidence that a contract is free.
+  lotRateKnown(l,asOf=LD.todayISO()) {
+    if(l.stockOnly)return false;
+    if(l.billing!=='seasonal')return this.positive(l.rate);
+    if(!this.validSeasonRates(l))return false;
+    const f=this.seasonalFee(l,asOf);
+    return !f.invalid && (!f.periodDays||this.positive(l.seasonRate)) &&
+      (!f.dailyDays||this.positive(l.seasonDailyRate));
+  },
+  appleGradeForLot(l) {
+    const p=this.physicalLot(l);
+    if(!this.isAppleProduct(p.product))return null;
+    const grades=new Set();
+    for(const v of [l.appleGrade,l.reviewAppleGrade,l.variety,l.product,p.product]){
+      const t=LD.normalize(v||'');
+      if(t==='grade1'||t==='1'||/(?:^|\s)درجه\s*1(?:$|\s)/.test(t))grades.add('grade1');
+      if(t==='grade2'||t==='2'||/(?:^|\s)درجه\s*2(?:$|\s)/.test(t))grades.add('grade2');
+    }
+    return grades.size===1?[...grades][0]:null;
+  },
+  contractTariffQuote(g,asOf=LD.todayISO()) {
+    if(!g||g.weightUnknown||g.legacy)return null;
+    const bounds=this.seasonBounds(LD.J.toISO(g.year,7,1));
+    const tariffs=LD.state.data.settings.csAppleTariffs;
+    if(!bounds||!Array.isArray(tariffs)||this.validateAppleTariffs(tariffs))return null;
+    const tariff=tariffs.find(r=>r.year===g.year);
+    if(!tariff)return null;
+    const lines=[];
+    for(const l of g.lots){
+      const p=this.physicalLot(l,asOf), grade=this.appleGradeForLot(l);
+      const movements=p.importMovements;
+      if(!grade||!this.positive(tariff[grade])||!p.reportVerified||!movements?.length||l.warehouseMissing)return null;
+      const entries=movements.filter(m=>m.type==='ورود');
+      if(!entries.length||entries.some(m=>m.date<bounds.start||m.date>bounds.end||m.date>asOf)||Math.abs(LD.sum(entries,m=>m.kg)-Number(p.inKg))>1e-6)return null;
+      if(asOf>=bounds.dailyStart&&(!p.outDate||p.outDate>=bounds.dailyStart))return null;
+      const amount=Math.round(p.inKg*tariff[grade]);
+      if(!Number.isSafeInteger(amount))return null;
+      lines.push({id:l.id,grade,kg:Number(p.inKg),rate:tariff[grade],amount});
+    }
+    const amount=LD.sum(lines,l=>l.amount);
+    return Number.isSafeInteger(amount)?{amount,lines}:null;
+  },
+  setContractGrade(id,grade) {
+    const l=LD.db.get('csLots',id);
+    if(!l||!this.isAppleProduct(this.physicalLot(l).product)||!['grade1','grade2'].includes(grade))return 'درجه محصول معتبر نیست';
+    if(this.appleGradeForLot({...l,reviewAppleGrade:grade})!==grade)return 'درجه با اطلاعات ثبت‌شده مغایرت دارد؛ ابتدا قرارداد را تطبیق دهید';
+    if(l.reviewAppleGrade===grade)return null;
+    const key=this.coldstoreContractKey(l);
+    LD.db.putMany(LD.db.list('csLots').filter(x=>this.coldstoreContractKey(x)===key).map(x=>['csLots',{id:x.id,collectionFee:null,...(x.id===id?{reviewAppleGrade:grade}:{})}]));
+    return null;
+  },
+  contractAccounts(asOf=LD.todayISO()) {
+    const groups=this.coldstoreCollection(asOf), keys=new Map(groups.map(g=>[g.key,g.personId]));
+    const payments=this.flows().filter(t=>this.coldstoreRentPayment(t)&&this.validDate(t.date)&&t.date<=asOf&&this.positive(t.amount));
+    return groups.map(g=>{
+      const receipts=payments.filter(t=>t.personId===g.personId&&t.csContractKey===g.key);
+      const unmatched=payments.filter(t=>t.personId===g.personId&&keys.get(t.csContractKey)!==t.personId);
+      return {...g,receipts,unmatched,quote:g.fee===null?this.contractTariffQuote(g,asOf):null,
+        accountBalance:g.weightUnknown||g.legacy||g.balance===null||(unmatched.length&&g.balance!==0)?null:g.balance};
+    });
+  },
+  contractTotals(groups) {
+    const unmatched=new Map(groups.flatMap(g=>g.unmatched.map(t=>[t.src+':'+t.id,t])));
+    const sum=(a,f)=>LD.sum(a,f);
+    return {fees:sum(groups.filter(g=>g.fee!==null),g=>g.fee),paid:sum(groups,g=>g.paid),
+      balance:sum(groups.filter(g=>g.accountBalance!==null),g=>g.accountBalance),
+      unknown:groups.filter(g=>g.accountBalance===null).length,unallocated:sum([...unmatched.values()],t=>t.amount)};
+  },
+  assignColdstoreReceipt(id,src,key) {
+    const g=this.contractAccounts().find(g=>g.key===key);
+    if(!g||!g.unmatched.some(t=>t.id===id&&t.src===src)||!['tx','cheque'].includes(src))return 'دریافت یا قرارداد تغییر کرده است؛ دوباره بررسی کنید';
+    LD.db.put(src==='tx'?'transactions':'cheques',{id,csContractKey:key});
+    return null;
+  },
   // Collection is a separate alert, not an accounting or stock adjustment.
   coldstoreContractKey(l) {
     const season = this.seasonBounds(l.inDate);
@@ -348,7 +422,7 @@ LD.fin = {
             (physical.outDate && (!this.validDate(physical.outDate)||physical.outDate<physical.inDate)) || (!closed && w>total)) weightUnknown=true;
         else { initial+=total; released+=closed?total:total-w; }
         const f=this.lotFee(l,asOf);
-        const rateKnown=l.billing==='seasonal'?this.validSeasonRates(l):l.rate!=null&&l.rate!==''&&this.nonnegative(l.rate);
+        const rateKnown=this.lotRateKnown(l,asOf);
         if(l.stockOnly || separate || f.invalid || !rateKnown || !Number.isSafeInteger(f.fee) || f.fee<0) feeUnknown=true;
         else fee+=f.fee;
       }
@@ -362,7 +436,7 @@ LD.fin = {
         const p=this.physicalLot(l,asOf);
         return p===l?[l.id,l.weightKg,l.inKg,l.outDate||'',l.partition||'']:[l.id,p.weightKg,p.inKg,p.outDate||'',l.partition||'',p.importMovements,l.weightKg,l.cartons,l.rate,l.seasonRate,l.seasonDailyRate,l.billing,l.basis,l.outDate];
       }).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
-      const verified=g.lots.map(l=>l.collectionFee).filter(v=>v&&v.key===g.key&&v.fingerprint===fingerprint&&typeof v.amount==='number'&&this.whole(v.amount));
+      const verified=g.lots.map(l=>l.collectionFee).filter(v=>v&&v.key===g.key&&v.fingerprint===fingerprint&&typeof v.amount==='number'&&this.whole(v.amount)&&(!v.quoteThrough||asOf<=v.quoteThrough||g.lots.every(l=>{const p=this.physicalLot(l,asOf);return p.outDate&&p.outDate<=v.quoteThrough;})));
       const needsFee=feeUnknown||legacy;
       const manualFee=needsFee&&verified.length&&verified.every(v=>v.amount===verified[0].amount)?verified[0].amount:null;
       const fullFee=needsFee?manualFee:fee;
@@ -371,12 +445,14 @@ LD.fin = {
       return {...g,initial,released,remaining:initial-released,ratio:initial?released/initial:0,fee:fullFee,manualFee,needsFee,fingerprint,paid,balance,weightUnknown,legacy,unallocated,exceeded,review,alert:exceeded&&(balance===null||balance>0)};
     }).sort((a,b)=>b.ratio-a.ratio);
   },
-  setCollectionFee(key, fingerprint, amount) {
+  setCollectionFee(key, fingerprint, amount, fromQuote=false) {
     const g=this.coldstoreCollection().find(g=>g.key===key);
     if (!g||!g.needsFee||g.weightUnknown||g.fingerprint!==fingerprint) return 'اطلاعات قرارداد تغییر کرده است؛ دوباره بررسی کنید';
     if (amount===''||amount==null||!this.whole(amount)) return 'مبلغ کامل حق‌الحفاظ را به تومان و غیرمنفی وارد کنید';
+    const quote=fromQuote?this.contractTariffQuote(g):null;
+    const quoteThrough=quote&&Number(amount)===quote.amount?this.seasonBounds(LD.J.toISO(g.year,7,1)).end:null;
     const ordered=g.lots.slice().sort((a,b)=>String(a.id).localeCompare(String(b.id)));
-    LD.db.putMany(ordered.map((l,i)=>['csLots',{id:l.id,collectionFee:i===0?{key,fingerprint,amount:Number(amount)}:null}]));
+    LD.db.putMany(ordered.map((l,i)=>['csLots',{id:l.id,collectionFee:i===0?{key,fingerprint,amount:Number(amount),...(quoteThrough?{quoteThrough}:{})}:null}]));
     return null;
   },
   warehouseDiscrepancy(l) {

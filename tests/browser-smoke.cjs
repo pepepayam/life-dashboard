@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v15-coldstore-review');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v16-contract-accounts');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -334,6 +334,17 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
       assert.equal(await bell.isVisible(),true);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'review page horizontal overflow at '+width);
     }
+    await page.getByRole('button',{name:'بازگشت به سردخانه',exact:true}).click();
+    await page.getByRole('button',{name:'صورت‌حساب قراردادها',exact:true}).click();
+    await page.getByRole('searchbox',{name:'جستجوی قرارداد'}).fill('۱۲۳۴');
+    await page.getByRole('row').filter({hasText:'مشتری وارداتی ساختگی'}).click();
+    await page.getByRole('dialog').getByText('حق‌الحفاظ کامل',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>LD.fin.contractAccounts().find(g=>g.code==='1234').accountBalance),1000);
+    for(const width of [320,390,1280]){
+      await page.setViewportSize({width,height:844});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'contract page horizontal overflow at '+width);
+    }
+    console.log(engine+' contract statement, Persian search and verified fee validated offline');
     console.log(engine+' review notification, resolution, search route and failed import validated offline');
     console.log(engine+' rated contract physical reconciliation and financial preservation validated offline');
     console.log(engine+' dual warehouse import, preview, dedupe and 60% alert validated offline');

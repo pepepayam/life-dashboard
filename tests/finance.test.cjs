@@ -565,3 +565,41 @@ test('review center finds incomplete contracts even without group, includes fail
   items=F.coldstoreReviewItems();assert.ok(items.find(x=>x.code==='PAY').reasons.some(x=>x.type==='payment'));
   assert.ok(items.find(x=>x.code==='OK').reasons.some(x=>x.type==='payment'));
 });
+
+test('contract accounts: zero legacy rate is unknown, multiple partitions group by contract and receipts allocate once',()=>{
+  const {F,d,lot,tx}=fixture();
+  d.people=[{id:'p',name:'آزمایشی'}];
+  d.csLots=[lot({id:'a',code:'5',rate:0,weightKg:100}),lot({id:'b',code:'5',rate:0,weightKg:50}),lot({id:'c',code:'6',rate:10})];
+  const categoryId=d.categories.find(c=>c.unitId==='coldstore'&&c.name==='کرایه نگهداری').id;
+  d.transactions=[tx({id:'r',personId:'p',unitId:'coldstore',categoryId,amount:200})];
+  let groups=F.contractAccounts(), a=groups.find(g=>g.code==='5'), b=groups.find(g=>g.code==='6');
+  assert.equal(a.initial,150);assert.equal(a.fee,null);assert.equal(a.accountBalance,null);
+  assert.equal(b.accountBalance,null);assert.equal(F.contractTotals(groups).unallocated,200);
+  assert.equal(F.setCollectionFee(a.key,a.fingerprint,900),null);
+  const cash=F.pnl({unitId:'coldstore'}).income;
+  assert.equal(F.assignColdstoreReceipt('r','tx',a.key),null);
+  groups=F.contractAccounts();a=groups.find(g=>g.code==='5');b=groups.find(g=>g.code==='6');
+  assert.equal(a.paid,200);assert.equal(a.accountBalance,700);assert.equal(b.paid,0);
+  assert.equal(F.contractTotals(groups).unallocated,0);
+  assert.equal(F.pnl({unitId:'coldstore'}).income,cash);
+  assert.notEqual(F.assignColdstoreReceipt('r','tx',b.key),null);
+});
+
+test('contract tariff estimate uses verified initial kilograms and explicit grade only, never silently books revenue',()=>{
+  const {F,d,lot,LD}=fixture();
+  d.settings.csAppleTariffs=[{year:1405,grade1:8000,grade2:4000}];
+  d.csLots=[lot({code:'5',product:'سیب',stockOnly:true,rate:0,inKg:100,weightKg:40,reportVerified:true,
+    importSeason:1405,importMovements:[{id:'in',type:'ورود',date:'2026-11-27',kg:100},{id:'out',type:'خروج',date:'2026-12-01',kg:60}]})];
+  let g=F.contractAccounts()[0];assert.equal(g.quote,null);assert.equal(g.fee,null);assert.ok(g.alert);
+  assert.equal(F.setContractGrade('lot','grade2'),null);
+  g=F.contractAccounts()[0];assert.equal(g.quote.amount,400000);assert.equal(g.fee,null);
+  assert.equal(F.setCollectionFee(g.key,g.fingerprint,g.quote.amount,true),null);
+  g=F.contractAccounts()[0];assert.equal(g.fee,400000);assert.equal(g.accountBalance,400000);
+  assert.equal(d.transactions.length,0);
+  const next=LD.J.toISO(1406,1,1);
+  assert.equal(F.contractAccounts(next)[0].fee,null);
+  assert.equal(F.contractAccounts(next)[0].quote,null);
+  assert.equal(F.setContractGrade('lot','grade1'),null);
+  assert.equal(F.contractAccounts()[0].fee,null);
+  assert.equal(F.contractAccounts()[0].quote.amount,800000);
+});

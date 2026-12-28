@@ -74,9 +74,12 @@ LD.pages = LD.router.pages;
   };
 
   // Visible on the main dashboard and the coldstore page; no notification permission needed.
-  LD.openCollectionFeeReview=g=>ui.form({title:'تطبیق مبلغ کامل حق‌الحفاظ',fields:[{k:'amount',label:'کل مبلغ واقعی قرارداد (تومان)',type:'money',required:true}],
-      value:{amount:g.manualFee??''},extra:()=>h('p.small.muted','این مبلغ باید از قرارداد یا صورت‌حساب واقعی تأیید شود. فقط برای هشدار استفاده می‌شود و درآمد یا کرایه حسابداری ثبت نمی‌کند.'),
-      onSave:v=>{const e=F.setCollectionFee(g.key,g.fingerprint,v.amount);if(e){LD.toast(e,'warn');return false;}LD.toast('مبلغ تطبیق داده شد');LD.router.refresh();}});
+  LD.openCollectionFeeReview=g=>{
+    const quote=F.contractTariffQuote(g);
+    return ui.form({title:'تطبیق مبلغ کامل حق‌الحفاظ',fields:[{k:'amount',label:'کل مبلغ واقعی قرارداد (تومان)',type:'money',required:true}],
+      value:{amount:g.manualFee??quote?.amount??''},extra:()=>h('p.small.muted',quote?'مبلغ پیشنهادی از تعرفه و وزن اولیه است. فقط پس از تطبیق با قرارداد واقعی تأیید کنید؛ پس از پایان دوره، نرخ روزانه جداگانه لازم است.':'این مبلغ باید از قرارداد یا صورت‌حساب واقعی تأیید شود. هیچ درآمد یا کرایه حسابداری ثبت نمی‌کند.'),
+      onSave:v=>{const e=F.setCollectionFee(g.key,g.fingerprint,v.amount,!!quote);if(e){LD.toast(e,'warn');return false;}LD.toast('مبلغ تطبیق داده شد');LD.router.refresh();}});
+  };
 
   LD.coldstoreCollectionPanel = () => {
     const groups=F.coldstoreCollection(), due=groups.filter(g=>g.alert), unknown=groups.filter(g=>g.weightUnknown);
@@ -94,7 +97,7 @@ LD.pages = LD.router.pages;
           h('p',g.balance===null?'مبلغ حق‌الحفاظ نیازمند تطبیق است.':'حق‌الحفاظ '+LD.money(g.fee)+' · دریافت '+LD.money(g.paid)+' · مانده '+LD.money(g.balance)+' تومان'+(g.manualFee!==null?' (مبلغ تأییدشده دستی)':'')),
           g.legacy?h('p.small.muted','محموله‌های قدیمی بدون کد با مشخصات یکسان؛ گروه‌بندی نیازمند بررسی است.'):null,
           g.unallocated?h('p.small.muted','دریافت بدون قرارداد وجود دارد؛ قبل از دریافت دوباره، تراکنش‌ها را تطبیق دهید.'):null,
-          h('div.btn-row',h('button.btn.sm',{disabled:!LD.db.get('people',g.personId),onclick:()=>LD.pages.coldstore.statement(g.personId)},'صورت‌حساب مشتری'),
+          h('div.btn-row',h('button.btn.sm',{onclick:()=>LD.pages.coldstore.contractStatement(g.key)},'صورت‌حساب قرارداد'),h('button.btn.sm',{disabled:!LD.db.get('people',g.personId),onclick:()=>LD.pages.coldstore.statement(g.personId)},'صورت‌حساب مشتری'),
             g.needsFee?h('button.btn.sm',{onclick:()=>verify(g)},'تطبیق مبلغ کامل'):null,
             cat?h('button.btn.sm.primary',{onclick:()=>LD.pages.transactions.edit({type:'income',unitId:'coldstore',categoryId:cat.id,personId:g.personId,csContractKey:g.key,amount:g.balance===null||g.unallocated?'':g.balance,desc:'دریافت کرایه نگهداری — '+label(g)})},'ثبت دریافت'):null)))):h('p','موردی برای پیگیری دریافت ثبت نشده است.'),
         groups.some(g=>g.exceeded&&g.manualFee!==null&&!g.alert)?h('details',h('summary','قراردادهای تطبیق‌شده و پرداخت کامل'),groups.filter(g=>g.exceeded&&g.manualFee!==null&&!g.alert).map(g=>h('div.collection-row',h('p',label(g)+' — '+LD.money(g.fee)+' تومان'),h('button.btn.sm',{onclick:()=>verify(g)},'بازبینی مبلغ کامل')))):null,
