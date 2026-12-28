@@ -67,3 +67,25 @@ test('different reservation edits survive existing three-way sync via independen
  LD.state.data=LD.clone(base);assert.equal(C.saveReservation(reserve({personId:'q',codes:'9'})),null);const remote=LD.clone(LD.state.data);
  const merged=LD.mergeThree(base,local,remote);LD.state.data=merged;assert.equal(C.records('reservation').length,2);
 });
+
+test('code profile edit changes display metadata only, keeps imported amounts and source intact',()=>{
+ const {C,d,snapshot,receipt,r}=fixture();snapshot([receipt('a','کد 1',20000)]);
+ const before=JSON.stringify({s:d.settings.csAccountingSnapshot,l:d.csLots,t:d.transactions}),g=r('1');
+ assert.equal(C.saveProfile(1405,'1',g.name,g.personId,{label:'باغ شمالی',note:'یادداشت آزمایشی'}),null);
+ assert.equal(r('1').profile.label,'باغ شمالی');assert.equal(r('1').profile.note,'یادداشت آزمایشی');
+ assert.equal(r('1').fee,10000);assert.equal(r('1').paid,2000);assert.equal(r('1').balance,8000);assert.equal(r('1').alert,true);
+ assert.equal(JSON.stringify({s:d.settings.csAccountingSnapshot,l:d.csLots,t:d.transactions}),before);
+ assert.notEqual(C.saveProfile(1405,'1',g.name,g.personId,{label:'ویرایش قدیمی',note:''},null),null);
+ assert.equal(C.saveProfile(1405,'1',g.name,g.personId,{label:'باغ جدید',note:''},r('1').profile),null);
+ assert.equal(r('1').profile.label,'باغ جدید');
+});
+test('code profile is owner and season bound and validates only text fields',()=>{
+ const {C,snapshot,r,d}=fixture();snapshot();const g=r('1');
+ assert.notEqual(C.saveProfile(1405,'1','مالک دیگر',g.personId,{label:'الف',note:''}),null);
+ assert.notEqual(C.saveProfile(1405,'1',g.name,g.personId,{label:'x'.repeat(121),note:''}),null);
+ assert.equal(C.saveProfile(1405,'1',g.name,g.personId,{label:'نام باغ',note:''}),null);
+ const row=d.settings.csAccountingSnapshot.productCodes.rows[0];row.name='مشتری دیگر';
+ assert.equal(r('1').profile,null);
+ assert.notEqual(C.saveProfile(1405,'1',g.name,g.personId,{label:'تغییر',note:''}),null);
+ assert.notEqual(C.saveProfile(1406,'1',g.name,g.personId,{label:'تغییر',note:''}),null);
+});

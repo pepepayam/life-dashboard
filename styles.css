@@ -738,3 +738,11 @@ input.invalid { border-color: var(--bad); }
 /* A local journal confirmation is distinct from remote synchronization. */
 #save-status[data-s="saved"], #save-status[data-s="local"], #save-status[data-s="offline"] {color:var(--good);}
 #save-status[data-s="recovering"], #save-status[data-s="waiting"] {color:var(--warn);}
+
+/* Product code editing remains visible without widening mobile cards. */
+.code-edit-cell { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.code-edit-button { white-space:nowrap; min-height:36px; }
+@media screen and (max-width: 760px) {
+  .code-edit-cell { justify-content:flex-end; }
+  .code-edit-button { min-height:44px; }
+}

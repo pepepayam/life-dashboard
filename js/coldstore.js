@@ -172,6 +172,18 @@ LD.coldstore = (() => {
     }else return null;
     return value(amount);
   }
+  // Display-only metadata is keyed by season, code and owner. Never rewrite
+  // the original accounting product, identity, stock movements or receipts.
+  const profileId=r=>JSON.stringify([r.key,norm(r.name),r.personId||'']);
+  function saveProfile(year,c,name,personId,v,expected=null){
+    const rows=accounts(year).rows.filter(r=>r.code===c&&norm(r.name)===norm(name)&&(r.personId||'')===(personId||''));
+    if(rows.length!==1||rows[0].issues.some(x=>/مشتری|مالک|پیش‌قرارداد/.test(x)))return 'مالک یا کد محصول نیازمند تطبیق است';
+    const r=rows[0],id=profileId(r),old=records('profile').find(x=>x.id===id);
+    if(JSON.stringify(old||null)!==JSON.stringify(expected||null))return 'مشخصات در این فاصله تغییر کرده؛ فرم را دوباره باز کنید';
+    if(typeof v.label!=='string'||typeof v.note!=='string'||v.label.length>120||v.note.length>2000)return 'عنوان تکمیلی حداکثر ۱۲۰ و یادداشت حداکثر ۲۰۰۰ نویسه باشد';
+    write('profile',id,{key:r.key,name:r.name,personId:r.personId||'',label:v.label.trim(),note:v.note.trim()});
+    return null;
+  }
   function accounts(year=currentYear()){
     const src=source(year), reserves=records('reservation').filter(r=>r.year===year&&r.status!=='cancelled');
     const rows=src.rows.map(r=>({...r,issues:[...(r.issues||[])]}));
@@ -180,7 +192,9 @@ LD.coldstore = (() => {
       if(r){if(r.reservationId&&r.reservationId!==p.id)r.issues.push('کد محصول هم‌زمان در دو پیش‌قرارداد ثبت شده است');else if(!ownerMatches(r,p))r.issues.push('مالک کد در پیش‌قرارداد و گزارش متفاوت است');else r.reservationId=p.id;}
       else rows.push({key:key(year,c),year,code:c,name:personName(p.personId),personId:p.personId,reservationId:p.id,products:[],contracts:[],initial:0,released:0,remaining:0,receipts:[],issues:[],reserved:true});
     }
+    const profiles=new Map(records('profile').map(p=>[p.id,p]));
     for(const r of rows){
+      r.profile=profiles.get(profileId(r))||null;
       const terms=records('terms').find(t=>t.key===r.key);
       // A code can be reassigned; financial terms are owner-bound.
       const matches=t=>t.key===r.key&&norm(t.name)===norm(r.name);
@@ -248,5 +262,5 @@ LD.coldstore = (() => {
     write('allocation',JSON.stringify([r.key,t.src||'report',t.id]),{key:r.key,name:r.name,fingerprint:receiptFingerprint(t),allocation});return null;
   }
   function voidCharge(id){const r=records('charge').find(x=>x.id===id);if(r&&!r.void)write('charge',id,{...r,void:true});}
-  return {currentYear,code,key,records,source,reconcileCodes,legacyCodes,kgDays,accounts,reservations,saveReservation,saveTerms,saveCharge,voidCharge,allocateReceipt,field};
+  return {currentYear,code,key,records,source,reconcileCodes,legacyCodes,kgDays,accounts,reservations,saveReservation,saveTerms,saveCharge,voidCharge,allocateReceipt,saveProfile,field};
 })();
