@@ -603,3 +603,22 @@ test('contract tariff estimate uses verified initial kilograms and explicit grad
   assert.equal(F.contractAccounts()[0].fee,null);
   assert.equal(F.contractAccounts()[0].quote.amount,800000);
 });
+
+test('accounting reconciliation: rial conversion, name plus partition, whole-season early entries, no ledger writes',()=>{
+  const {LD,F,d,changes}=fixture(),i=LD.coldstoreImport;
+  const stock=i.reconcileReports(['cardex','documents'].map(k=>i.parseReport(warehouseXML(k))));
+  const xml=rows=>'<Workbook>تاریخ تهیه : 1405/09/10'+[['لیست دریافت و پرداخت ها از تاریخ 1405/02/31 تا تاریخ 1406/02/31'],['مبلغ چک','مبلغ نقد','توضیحات','بابت','نوع','سفارش','مشتری','تاریخ','شماره'],...rows,[0,rows.reduce((a,r)=>a+r[1],0),'جمع دریافتی']].map(r=>'<Row>'+r.map(x=>'<Cell><Data>'+x+'</Data></Cell>').join('')+'</Row>').join('')+'</Workbook>';
+  const receipts=[[0,3000,'کد 1','حق الحفاظ','دریافت',0,'مشتری &amp; آزمایشی','1405/08/10','1'],[0,2000,'کد 3','حق الحفاظ','دریافت',0,'مشتری دیگر آزمایشی','1405/08/11','2']];
+  const receipt=i.parseReceiptReport(xml(receipts));
+  const options={unit:'rial',grade1:100,grade2:50,grape:10,dateRate:20,generic:'grade1',early:'yes',partition:'yes'};
+  const snap=i.reconcileAccounting(stock,receipt,options),first=snap.rows.find(r=>r.code==='778'),other=snap.rows.find(r=>r.code==='779');
+  assert.equal(first.initial,200);assert.equal(first.fee,2000);assert.equal(first.paid,300);assert.equal(first.balance,1700);assert.equal(first.alert,true);
+  assert.equal(other.paid,200);assert.equal(snap.pending.length,0);assert.equal(changes.length,0);
+  i.saveAccountingSnapshot(snap);assert.equal(d.transactions.length,0);assert.equal(d.csLots.length,0);assert.equal(F.pnl({unitId:'coldstore'}).income,0);
+  const count=changes.length;i.saveAccountingSnapshot(snap);assert.equal(changes.length,count);
+  assert.throws(()=>i.saveAccountingSnapshot({...snap,sourceReceipts:[]}));
+  const unresolved=i.reconcileAccounting(stock,receipt,{...options,partition:'no',early:'no'});
+  assert.equal(unresolved.pending.length,2);assert.equal(unresolved.rows[0].balance,null);
+  assert.throws(()=>i.parseReceiptReport(xml([receipts[0],receipts[0]])),/تکراری/);
+  assert.throws(()=>i.parseReceiptReport(xml(receipts).replace('5000','5001')),/جمع/);
+});

@@ -86,8 +86,8 @@ LD.pages = LD.router.pages;
     const cat=LD.db.list('categories').find(c=>c.unitId==='coldstore'&&c.type==='income'&&LD.normalize(c.name)==='کرایه نگهداری');
     const verify=LD.openCollectionFeeReview;
     const label=g=>[F.personName(g.personId),g.code?'قرارداد '+LD.faNum(g.code):g.lots[0].product||'محموله',LD.faNum(g.year)+'–'+LD.faNum(g.year+1)].join(' · ');
-    return h('section.collection-alerts.card',{'aria-label':'هشدار حق‌الحفاظ سردخانه'},
-      h('div.card-head',h('h3','هشدار حق‌الحفاظ سردخانه'),ui.badge(LD.faNum(due.length)+' مورد',due.length?'bad':'good')),
+    return h('div',LD.accountingSnapshotPanel?.(true),h('section.collection-alerts.card',{'aria-label':'هشدار حق‌الحفاظ سردخانه'},
+      h('div.card-head',h('h3',LD.state.data.settings.csAccountingSnapshot?'هشدار دفتر داخلی داشبورد':'هشدار حق‌الحفاظ سردخانه'),ui.badge(LD.faNum(due.length)+' مورد',due.length?'bad':'good')),
       h('div.card-body',h('p.small.muted','فقط خروج تجمعی بیش از نصف وزن اولیه قرارداد؛ خروج دقیقاً ۵۰٪ مشمول هشدار نیست.'),
         due.length?h('div.collection-list',due.map(g=>h('article.collection-row',
           h('div.collection-title',h('b',label(g)),ui.badge(g.review?'نیازمند تطبیق':'پیگیری دریافت',g.review?'warn':'bad')),
@@ -102,7 +102,7 @@ LD.pages = LD.router.pages;
             cat?h('button.btn.sm.primary',{onclick:()=>LD.pages.transactions.edit({type:'income',unitId:'coldstore',categoryId:cat.id,personId:g.personId,csContractKey:g.key,amount:g.balance===null||g.unallocated?'':g.balance,desc:'دریافت کرایه نگهداری — '+label(g)})},'ثبت دریافت'):null)))):h('p','موردی برای پیگیری دریافت ثبت نشده است.'),
         groups.some(g=>g.exceeded&&g.manualFee!==null&&!g.alert)?h('details',h('summary','قراردادهای تطبیق‌شده و پرداخت کامل'),groups.filter(g=>g.exceeded&&g.manualFee!==null&&!g.alert).map(g=>h('div.collection-row',h('p',label(g)+' — '+LD.money(g.fee)+' تومان'),h('button.btn.sm',{onclick:()=>verify(g)},'بازبینی مبلغ کامل')))):null,
         unknown.length?h('p.small.muted',LD.faNum(unknown.length)+' قرارداد با وزن نامشخص یا ناسازگار؛ درصد خروج قابل محاسبه نیست.'):null,
-        h('a.link',{href:'#/coldstore'},'مشاهده سردخانه')));
+        h('a.link',{href:'#/coldstore'},'مشاهده سردخانه'))));
   };
 
   /* ---------- داشبورد ---------- */

@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v16-contract-accounts');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v17-accounting-reconcile');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -344,6 +344,24 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
       await page.setViewportSize({width,height:844});
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'contract page horizontal overflow at '+width);
     }
+    await page.getByRole('dialog').getByRole('button',{name:'بستن'}).click();
+    // A synthetic accounting snapshot remains separate from the wallet ledger.
+    await page.evaluate(()=>{
+      const groups=LD.fin.coldstoreCollection(),g=groups.find(x=>x.code==='1234'),before=JSON.stringify(LD.db.list('transactions'));
+      LD.coldstoreImport.saveAccountingSnapshot({version:1,year:g.year,stockDate:LD.todayISO(),receiptDate:LD.todayISO(),receiptFrom:LD.todayISO(),sourceReceipts:[],pending:[],rows:[{code:'1234',name:'مشتری وارداتی ساختگی',product:'سیب',grade:'درجه ۱',parts:['1'],initial:100,released:60,remaining:40,ratio:.6,fee:5000,paid:2000,balance:3000,overpaid:0,alert:true,receipts:[]}]});
+      if(before!==JSON.stringify(LD.db.list('transactions')))throw Error('ledger changed');
+      LD.router.refresh();
+    });
+    await page.getByRole('button',{name:'مطالبات حسابداری',exact:true}).click();
+    await page.getByRole('searchbox',{name:'جستجوی قراردادهای حسابداری'}).fill('۱۲۳۴');
+    await page.getByRole('row').filter({hasText:'مشتری وارداتی ساختگی'}).click();
+    await page.getByRole('dialog').getByText('مانده مطالبه',{exact:true}).waitFor();
+    await page.getByRole('dialog').getByRole('button',{name:'بستن'}).click();
+    for(const width of [320,390,1280]){
+      await page.setViewportSize({width,height:844});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'accounting snapshot horizontal overflow at '+width);
+    }
+    console.log(engine+' independent accounting snapshot and search validated offline');
     console.log(engine+' contract statement, Persian search and verified fee validated offline');
     console.log(engine+' review notification, resolution, search route and failed import validated offline');
     console.log(engine+' rated contract physical reconciliation and financial preservation validated offline');
