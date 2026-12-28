@@ -191,3 +191,30 @@ test('tab title displays loaded release on gate and all routes; static HTML agre
   assert.match(source('js/ui.js'),/document\.title = LD\.updates\.tabTitle\(page\.title\)/);
   assert.match(source('js/app.js'),/document\.title = LD\.updates\.tabTitle\(\)/);
 });
+
+test('verified accounting report is the default coldstore page; internal ledger stays separate and priority filter works',async()=>{
+  const {LD,Node}=fixture(),d=LD.state.data;
+  const base={name:'مشتری ساختگی',product:'سیب',parts:['1'],initial:100,released:60,remaining:40,ratio:.6,fee:1000,paid:100,overpaid:0,receipts:[]};
+  d.settings.csAccountingSnapshot={stockDate:'2026-12-26',receiptDate:'2026-12-20',pending:[],sourceReceipts:[{}],rows:[
+    {...base,code:'1',balance:900,alert:false,released:50,remaining:50,ratio:.5},
+    {...base,code:'2',balance:900,alert:true},
+    {...base,code:'3',balance:0,paid:1000,alert:false},
+    {...base,code:'4',balance:null,alert:true}
+  ]};
+  const before=JSON.stringify(d),out=new Node('div');
+  LD.pages.coldstore.render(out);
+  assert.match(out.textContent,/موجودی واقعی \(کیلو\)/);
+  assert.doesNotMatch(out.textContent,/سود سردخانه این ماه|مطالبات مشخص/);
+  const bodyRows=()=>out.querySelectorAll('tbody tr');
+  assert.equal(bodyRows().length,4);
+  assert.ok(bodyRows()[0].querySelector('.urgent-contract-code'));
+  await out.querySelectorAll('button').find(b=>b.textContent==='پیگیری فوری').click();
+  assert.equal(bodyRows().length,2);
+  assert.ok(bodyRows().every(r=>r.querySelector('.urgent-contract-code')));
+  await out.querySelectorAll('button').find(b=>b.textContent==='تسویه‌شده').click();
+  assert.equal(bodyRows().length,1);
+  assert.equal(bodyRows()[0].querySelector('.urgent-contract-code'),null);
+  const main=LD.coldstoreCollectionPanel();
+  assert.match(main.querySelector('details.audit-panel').textContent,/دفتر داخلی داشبورد/);
+  assert.equal(JSON.stringify(d),before);
+});

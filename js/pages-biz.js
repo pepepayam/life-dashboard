@@ -170,7 +170,8 @@
         cat?h('button.btn.primary',{onclick:()=>{m.close();LD.pages.transactions.edit({type:'income',unitId:'coldstore',categoryId:cat.id,personId:g.personId,csContractKey:g.key,amount:g.accountBalance>0?g.accountBalance:'',desc:'دریافت کرایه نگهداری — '+title});}},'ثبت دریافت'):null]});
     },
     render(el) {
-      const tab = sessionStorage.getItem('ld.cstab') || 'stock';
+      const snapshot=LD.state.data.settings.csAccountingSnapshot;
+      const tab = sessionStorage.getItem('ld.cstab') || (snapshot?'accounting':'stock');
       const lots = LD.db.list('csLots'), active = F.activeLots();
       const separate=lots.filter(l=>l.warehouseStock);
       const accounts=F.contractAccounts(), totals=F.contractTotals(accounts);
@@ -183,14 +184,15 @@
           h('button.btn', { onclick: () => tariffSettings() }, 'تعرفه‌های سالانه'),
           h('button.btn', { onclick: () => LD.pages.people.edit({ role: 'customer' }) }, '+ مشتری'),
           h('button.btn.primary', { onclick: () => lotPage.edit() }, ui.icon('plus', 16), ' ورود محموله')),
-        separate.length?h('p.warn',LD.faNum(separate.length)+' محموله دارای موجودی مستقل از اطلاعات مالی است؛ مطالبات قبلی بدون تغییر نگه داشته شده و باید تطبیق داده شوند.'):null,
-        lots.some(l=>F.lotFee(l).invalid)?h('p.warn','کرایه برخی محموله‌های دوره‌ای نیازمند تطبیق است و در مطالبات منظور نشده.'):null,
-        h('div.kpis.sm',
+        tab!=='accounting'&&snapshot?h('p.small.muted','دفتر داخلی داشبورد — برای مطالبات واقعی گزارش حسابداری، تب مطالبات حسابداری را باز کنید.'):null,
+        tab!=='accounting'&&separate.length?h('p.warn',LD.faNum(separate.length)+' محموله دارای موجودی مستقل از اطلاعات مالی است؛ مطالبات قبلی بدون تغییر نگه داشته شده و باید تطبیق داده شوند.'):null,
+        tab!=='accounting'&&lots.some(l=>F.lotFee(l).invalid)?h('p.warn','کرایه برخی محموله‌های دوره‌ای نیازمند تطبیق است و در مطالبات منظور نشده.'):null,
+        tab!=='accounting'?h('div.kpis.sm',
           ui.kpi('محموله‌های در انبار', LD.fmt(active.length)),
           ui.kpi('وزن موجود', LD.fmt(LD.sum(active, (l) => l.weightKg) / 1000, 1) + ' تن'),
           ui.kpi('کارتن موجود', LD.fmt(LD.sum(active, (l) => l.cartons))),
           ui.kpi('مطالبات مشخص', LD.money(totals.balance, true), LD.faNum(totals.unknown)+' قرارداد نیازمند تطبیق', 'bad'),
-          ui.kpi('سود سردخانه این ماه', LD.money(p.net, true), 'درآمد ' + LD.money(p.income, true), p.net >= 0 ? 'good' : 'bad')));
+          ui.kpi('سود سردخانه این ماه', LD.money(p.net, true), 'درآمد ' + LD.money(p.income, true), p.net >= 0 ? 'good' : 'bad')):null);
 
       if(tab!=='accounting')el.append(LD.coldstoreCollectionPanel());
       if(tab==='accounting'){el.append(accountingSnapshotPanel()||ui.card('مطالبات حسابداری',h('p','بسته آماده JSON یا سه گزارش کاردکس، مدارک انبار و لیست دریافت را برای تطبیق وارد کنید.')));}
@@ -338,7 +340,7 @@
   function accountingSnapshotPanel(compact=false){
     const s=LD.state.data.settings.csAccountingSnapshot;
     if(!s)return null;
-    const due=s.rows.filter(r=>r.alert),sum=(rows,k)=>LD.sum(rows,r=>r[k]??0),money=n=>n===null?'نیازمند رسیدگی':LD.money(n);
+    const due=s.rows.filter(r=>r.alert),priority=(a,b)=>Number(!!b.alert)-Number(!!a.alert)||(b.balance??0)-(a.balance??0)||Number(a.code)-Number(b.code),sum=(rows,k)=>LD.sum(rows,r=>r[k]??0),money=n=>n===null?'نیازمند رسیدگی':LD.money(n);
     const details=r=>ui.modal({title:'قرارداد '+LD.faNum(r.code)+' — '+r.name,wide:true,body:h('div',
       h('p.muted','مبنای گزارش انبار '+J.fmt(s.stockDate)+'، دریافتی '+J.fmt(s.receiptDate)),
       h('div.kpis.sm',ui.kpi('ورود (کیلو)',LD.fmt(r.initial)),ui.kpi('خروج (کیلو)',LD.fmt(r.released)),ui.kpi('مانده (کیلو)',LD.fmt(r.remaining)),ui.kpi('حق‌الحفاظ',money(r.fee)),ui.kpi('دریافت',money(r.paid)),ui.kpi('مانده مطالبه',money(r.balance)),ui.kpi('مازاد دریافت',money(r.overpaid))),
@@ -346,15 +348,17 @@
       ui.table({rows:r.receipts,empty:'در گزارش دریافت تا تاریخ فوق ثبت نشده',cols:[{label:'شماره',get:x=>LD.faNum(x.id)},{label:'تاریخ',get:x=>J.fmt(x.date)},{label:'شرح',get:x=>x.desc},{label:'تومان',num:true,get:x=>LD.money(x.amount)}]}))});
     const table=rows=>ui.table({rows,onRow:details,empty:'موردی یافت نشد',cols:[
       {label:'قرارداد',get:r=>LD.collectionCode(r.code,r.alert,r.balance===null)},{label:'مشتری',get:r=>r.name},{label:'خروج',get:r=>LD.fmt(r.ratio*100,1)+'٪'},
-      {label:'مانده وزن',num:true,get:r=>LD.fmt(r.remaining)},{label:'حق‌الحفاظ',num:true,get:r=>money(r.fee)},{label:'دریافت',num:true,get:r=>money(r.paid)},{label:'مطالبه',num:true,get:r=>money(r.balance)}]});
-    const body=h('div',h('p.warn','گزارش مستقل نرم‌افزار حسابداری — موجودی '+J.fmt(s.stockDate)+'، دریافت تا '+J.fmt(s.receiptDate)+'؛ با دفتر مالی داشبورد جمع نمی‌شود. برای دریافت جدید گزارش تازه وارد کنید.'),
-      h('div.kpis.sm',ui.kpi('قرارداد',LD.fmt(s.rows.length)),ui.kpi('مانده کل قراردادها',LD.money(sum(s.rows,'balance'))),ui.kpi('دریافت تخصیص‌یافته',LD.money(sum(s.rows,'paid'))),ui.kpi('مازاد دریافت',LD.money(sum(s.rows,'overpaid'))),ui.kpi('هشدار خروج بیش از نصف',LD.fmt(due.length)),ui.kpi('مطالبات هشدارها',LD.money(sum(due,'balance'))),ui.kpi('نیازمند رسیدگی',LD.fmt(s.rows.filter(r=>r.balance===null).length+s.pending.length))));
+      ...(!compact?[{label:'وزن اولیه (کیلو)',num:true,get:r=>LD.fmt(r.initial)},{label:'خروج (کیلو)',num:true,get:r=>LD.fmt(r.released)}]:[]),{label:'مانده وزن (کیلو)',num:true,get:r=>LD.fmt(r.remaining)},{label:'حق‌الحفاظ',num:true,get:r=>money(r.fee)},{label:'دریافت',num:true,get:r=>money(r.paid)},{label:'مطالبه',num:true,get:r=>money(r.balance)}]});
+    const body=h('div',h('p.warn','مبنای پیگیری: گزارش تطبیق‌یافته نرم‌افزار حسابداری — موجودی '+J.fmt(s.stockDate)+'، دریافت تا '+J.fmt(s.receiptDate)+'؛ با دفتر مالی داشبورد جمع نمی‌شود. برای دریافت جدید گزارش تازه وارد کنید.'),
+      h('div.kpis.sm',ui.kpi('قرارداد',LD.fmt(s.rows.length)),ui.kpi('موجودی واقعی (کیلو)',LD.fmt(sum(s.rows,'remaining'))),ui.kpi('دریافت‌های گزارش',LD.fmt(s.sourceReceipts?.length??0)),ui.kpi('مانده کل قراردادها',LD.money(sum(s.rows,'balance'))),ui.kpi('دریافت تخصیص‌یافته',LD.money(sum(s.rows,'paid'))),ui.kpi('مازاد دریافت',LD.money(sum(s.rows,'overpaid'))),ui.kpi('هشدار خروج بیش از نصف',LD.fmt(due.length)),ui.kpi('مطالبات هشدارها',LD.money(sum(due,'balance'))),ui.kpi('نیازمند رسیدگی',LD.fmt(s.rows.filter(r=>r.balance===null).length+s.pending.length))));
     body.append(h('p.small.muted','کد قرمز: خروج بیش از نصف وزن اولیه و حق‌الحفاظ تسویه‌نشده یا نیازمند تطبیق.'));
-    if(compact)body.append(table(due.slice().sort((a,b)=>(b.balance??0)-(a.balance??0))),h('a.link',{href:'#/coldstore',onclick:()=>sessionStorage.setItem('ld.cstab','accounting')},'همه قراردادهای حسابداری'));
+    if(compact)body.append(table(due.slice().sort(priority)),h('a.link',{href:'#/coldstore',onclick:()=>sessionStorage.setItem('ld.cstab','accounting')},'همه قراردادهای حسابداری'));
     else{
       const input=h('input.search',{type:'search','aria-label':'جستجوی قراردادهای حسابداری',placeholder:'نام مشتری یا شماره قرارداد…'}),out=h('div');
-      const draw=()=>{const q=LD.normalize(input.value||'');out.replaceChildren(table(s.rows.filter(r=>!q||r.code.includes(q)||LD.normalize(r.name).includes(q))));};
-      input.addEventListener('input',draw);draw();body.append(input,out);
+      let filter='all';
+      const buttons=[['all','همه قراردادها'],['urgent','پیگیری فوری'],['settled','تسویه‌شده'],['review','نیازمند تطبیق']].map(([key,label])=>h('button'+(key===filter?'.on':''),{type:'button','aria-pressed':String(key===filter),onclick:()=>{filter=key;buttons.forEach((b,i)=>{const selected=['all','urgent','settled','review'][i]===key;b.classList.toggle('on',selected);b.setAttribute('aria-pressed',String(selected));});draw();}},label));
+      const draw=()=>{const q=LD.normalize(input.value||'');out.replaceChildren(table(s.rows.filter(r=>(!q||r.code.includes(q)||LD.normalize(r.name).includes(q))&&(filter==='all'||filter==='urgent'&&r.alert||filter==='settled'&&r.balance===0||filter==='review'&&r.balance===null)).slice().sort(priority)));};
+      input.addEventListener('input',draw);draw();body.append(h('div.seg',buttons),input,out);
       if(s.pending.length)body.append(h('h4','دریافت‌های نیازمند رسیدگی'),ui.table({rows:s.pending,cols:[{label:'شماره رسید',get:r=>LD.faNum(r.id)},{label:'مشتری',get:r=>r.name},{label:'مبلغ',get:r=>LD.money(r.amount+r.chequeAmount)},{label:'علت',get:r=>r.reasonReview}]}));
     }
     return ui.card(compact?'هشدار مطالبات بر اساس گزارش حسابداری':'صورت‌حساب تطبیق‌یافته حسابداری',body);
