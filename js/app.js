@@ -225,7 +225,7 @@ LD.app = (() => {
     const button=document.getElementById('review-notification'), badge=document.getElementById('review-notification-count');
     if(!button||!badge||!LD.state.data)return;
     try{
-      const count=LD.fin.coldstoreReviewItems().length;
+      const count=LD.fin.coldstoreReviewItems().length+(LD.coldstoreUI?.reviewCount()||0);
       badge.textContent=LD.faNum(count);badge.hidden=count===0;
       button.classList.toggle('has-review',count>0);
       const title='نیازمند رسیدگی — '+LD.faNum(count)+' مورد';

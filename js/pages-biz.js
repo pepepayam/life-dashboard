@@ -19,12 +19,13 @@
   };
   const lotPage = LD.crud({
     col: 'csLots', title: 'محموله', single: 'محموله (ورود به سردخانه)',
-    steps:[{title:'مشتری و محصول',keys:['personId','code','partition','product','variety','room']},{title:'مقدار و تاریخ',keys:['cartons','weightKg','inDate','outDate']},{title:'کرایه و قرارداد',keys:['billing','basis','rate','seasonRate','seasonDailyRate','note']}],
+    steps:[{title:'مشتری و محصول',keys:['personId','code','partition','productYear','product','variety','room']},{title:'مقدار و تاریخ',keys:['cartons','weightKg','inDate','outDate']},{title:'کرایه و قرارداد',keys:['billing','basis','rate','seasonRate','seasonDailyRate','note']}],
     defaults: () => ({ inDate: LD.todayISO(), basis: 'kg', billing: 'monthly', rate: LD.state.data.settings.csDefaultRate || '' }),
     fields: () => [
       { k: 'personId', label: 'مشتری (کد — نام)', type: 'ref', ref: 'people', filter: (p) => p.role === 'customer', optLabel: (p) => (p.code ? p.code + ' — ' : '') + p.name, required: true, half: true },
-      { k: 'code', label: 'شماره قرارداد', half: true, placeholder: 'خالی = کد مشتری' },
-      { k: 'partition', label: 'شماره پارتیشن', half: true },
+      { k: 'code', label: 'شماره قرارداد', half: true, placeholder: 'شماره مرجع حسابداری' },
+      { k: 'partition', label: 'کد محصول', half: true },
+      { k: 'productYear', label: 'فصل کاری شمسی (مثلاً ۱۴۰۵)', type:'number', half:true },
       { k: 'product', label: 'محصول', required: true, half: true, datalist: () => PRODUCTS },
       { k: 'variety', label: 'رقم / درجه', half: true },
       { k: 'room', label: 'اتاق / سالن', type: rooms().length ? 'select' : 'text', options: () => rooms().map((r) => [r.name, r.name]), half: true },
@@ -91,7 +92,7 @@
         { k: 'weightKg', label: 'وزن خارج‌شده (کیلوگرم)', type: 'number', half: true },
       ],
       value: { cartons: lot.cartons, weightKg: lot.weightKg },
-      extra: () => h('p.muted.small', 'اگر کمتر از کل محموله را خارج کنید، محموله به دو قسمت تقسیم می‌شود.'),
+      extra: () => {const y=Number(lot.productYear||lot.importSeason||F.seasonBounds(lot.inDate)?.year),r=LD.coldstore?.accounts(y).rows.find(r=>r.code===LD.coldstore.code(lot.partition));return h('div',r?.serviceAlert?h('p.warn','هشدار: خدمات جانبی این کد باید قبل از خروج تسویه شود یا رسیدگی گردد.'):null,h('p.muted.small','اگر کمتر از کل محموله را خارج کنید، محموله به دو قسمت تقسیم می‌شود.'));},
       onSave: (v) => {
         const error = F.exitLot(lot.id, v);
         if (error) { LD.toast(error, 'warn'); return false; }
@@ -110,7 +111,7 @@
     if(!l?.importMovements?.length)return lotPage.edit(original);
     const closed=!!l.outDate&&l.outDate<=LD.todayISO(),remaining=closed?0:Number(l.weightKg)||0;
     const body=h('div',h('p',F.personName(l.personId)+' — '+productLabel(l)),
-      h('p.small.muted','قرارداد '+LD.faNum(l.code)+'، پارتیشن '+LD.faNum(l.partition)+' — گزارش '+J.fmt(l.reportDate)),
+      h('p.small.muted','قرارداد '+LD.faNum(l.code)+'، کد محصول '+LD.faNum(l.partition)+' — گزارش '+J.fmt(l.reportDate)),
       h('p.small.muted',l.reportVerified?'تطبیق‌شده با کاردکس و لیست مدارک':'ورود از یک گزارش انبار'),
       h('div.kpis.sm',ui.kpi('ورودی',LD.fmt(l.inKg,3)+' کیلوگرم'),ui.kpi('خروجی',LD.fmt(l.inKg-remaining,3)+' کیلوگرم'),ui.kpi('مانده',LD.fmt(remaining,3)+' کیلوگرم')),
       ui.table({rows:l.importMovements.slice().sort((a,b)=>a.date.localeCompare(b.date)),cols:[
@@ -155,9 +156,9 @@
         g.alert?h('p.warn','بیش از نصف وزن اولیه خارج شده است؛ پیگیری حق‌الحفاظ ضروری است.'):null,
         g.quote?h('p.warn','برآورد تعرفه دوره: '+money(g.quote.amount)+'؛ تا تأیید قرارداد واقعی، در مطالبات منظور نمی‌شود.'):null,
         g.fee===null?h('p.muted','مبلغ نامشخص است؛ نرخ یا درجه را بررسی و مبلغ واقعی قرارداد را تطبیق دهید. پس از پایان اسفند نرخ روزانه جداگانه لازم است.'):null,
-        h('h4','جزئیات پارتیشن‌ها'),
+        h('h4','جزئیات کدهای محصول'),
         ui.table({rows:g.lots,cols:[
-          {label:'پارتیشن',get:l=>LD.faNum(l.partition||'—')},{label:'محصول',get:l=>productLabel(l)},
+          {label:'کد محصول',get:l=>LD.faNum(l.partition||'—')},{label:'محصول',get:l=>productLabel(l)},
           {label:'درجه',get:l=>{const grade=F.appleGradeForLot(l);return h('div',grade?appleGrades.find(x=>x[0]===grade)[1]:'نامشخص',
             F.isAppleProduct(F.physicalLot(l).product)&&!grade?h('button.btn.sm',{onclick:()=>ui.form({title:'تطبیق درجه سیب',fields:[{k:'grade',label:'درجه مطابق قرارداد',type:'select',options:appleGrades,required:true}],value:{grade:''},onSave:v=>{const err=F.setContractGrade(l.id,v.grade);if(err){LD.toast(err,'warn');return false;}refresh();}})},'ثبت درجه'):null);}},
           {label:'وزن اولیه',num:true,get:l=>LD.fmt(F.physicalLot(l).inKg??l.weightKg,3)},
@@ -171,31 +172,32 @@
     },
     render(el) {
       const snapshot=LD.state.data.settings.csAccountingSnapshot;
-      const tab = sessionStorage.getItem('ld.cstab') || (snapshot?'accounting':'stock');
+      const tab = sessionStorage.getItem('ld.cstab') || (LD.coldstoreUI?'codes':snapshot?'accounting':'stock');
       const lots = LD.db.list('csLots'), active = F.activeLots();
       const separate=lots.filter(l=>l.warehouseStock);
       const accounts=F.contractAccounts(), totals=F.contractTotals(accounts);
       const t = J.toJalali(LD.todayISO()), [mf, mt] = J.monthRange(t.jy, t.jm);
       const p = F.pnl({ from: mf, to: mt, unitId: 'coldstore' });
       el.append(
-        h('div.toolbar.coldstore-toolbar', h('div.seg', [['stock', 'موجودی فعلی'], ['all', 'همه محموله‌ها'], ['contracts','صورت‌حساب قراردادها'], ['accounting','مطالبات حسابداری'], ['customers', 'مشتریان و مطالبات']].map(([k, l]) => h('button' + (tab === k ? '.on' : ''), { onclick: () => { sessionStorage.setItem('ld.cstab', k); LD.router.refresh(); } }, l))),
+        h('div.toolbar.coldstore-toolbar', h('div.seg', [...(LD.coldstoreUI?[['codes','کدهای محصول'],['reservations','رزرو ظرفیت'],['growers','پرونده باغداران']]:[]),['stock', 'موجودی فعلی'], ['all', 'همه محموله‌ها'], ['contracts','صورت‌حساب قراردادها'], ['accounting','مطالبات حسابداری'], ['customers', 'مشتریان و مطالبات']].map(([k, l]) => h('button' + (tab === k ? '.on' : ''), { onclick: () => { sessionStorage.setItem('ld.cstab', k); LD.router.refresh(); } }, l))),
           h('span.spacer'), h('button.btn', { onclick: importAccounting }, 'تطبیق دریافت و انبار'), h('button.btn', { onclick: importReport }, ui.icon('list', 16), ' ورود آمار نرم‌افزار سردخانه'),
           h('button.btn', { onclick: () => roomSettings() }, 'اتاق‌ها و نرخ پیش‌فرض'),
           h('button.btn', { onclick: () => tariffSettings() }, 'تعرفه‌های سالانه'),
           h('button.btn', { onclick: () => LD.pages.people.edit({ role: 'customer' }) }, '+ مشتری'),
           h('button.btn.primary', { onclick: () => lotPage.edit() }, ui.icon('plus', 16), ' ورود محموله')),
-        tab!=='accounting'&&snapshot?h('p.small.muted','دفتر داخلی داشبورد — برای مطالبات واقعی گزارش حسابداری، تب مطالبات حسابداری را باز کنید.'):null,
-        tab!=='accounting'&&separate.length?h('p.warn',LD.faNum(separate.length)+' محموله دارای موجودی مستقل از اطلاعات مالی است؛ مطالبات قبلی بدون تغییر نگه داشته شده و باید تطبیق داده شوند.'):null,
-        tab!=='accounting'&&lots.some(l=>F.lotFee(l).invalid)?h('p.warn','کرایه برخی محموله‌های دوره‌ای نیازمند تطبیق است و در مطالبات منظور نشده.'):null,
-        tab!=='accounting'?h('div.kpis.sm',
+        !['accounting','codes','reservations','growers'].includes(tab)&&snapshot?h('p.small.muted','دفتر داخلی داشبورد — برای مطالبات واقعی گزارش حسابداری، تب مطالبات حسابداری را باز کنید.'):null,
+        !['accounting','codes','reservations','growers'].includes(tab)&&separate.length?h('p.warn',LD.faNum(separate.length)+' محموله دارای موجودی مستقل از اطلاعات مالی است؛ مطالبات قبلی بدون تغییر نگه داشته شده و باید تطبیق داده شوند.'):null,
+        !['accounting','codes','reservations','growers'].includes(tab)&&lots.some(l=>F.lotFee(l).invalid)?h('p.warn','کرایه برخی محموله‌های دوره‌ای نیازمند تطبیق است و در مطالبات منظور نشده.'):null,
+        !['accounting','codes','reservations','growers'].includes(tab)?h('div.kpis.sm',
           ui.kpi('محموله‌های در انبار', LD.fmt(active.length)),
           ui.kpi('وزن موجود', LD.fmt(LD.sum(active, (l) => l.weightKg) / 1000, 1) + ' تن'),
           ui.kpi('کارتن موجود', LD.fmt(LD.sum(active, (l) => l.cartons))),
           ui.kpi('مطالبات مشخص', LD.money(totals.balance, true), LD.faNum(totals.unknown)+' قرارداد نیازمند تطبیق', 'bad'),
           ui.kpi('سود سردخانه این ماه', LD.money(p.net, true), 'درآمد ' + LD.money(p.income, true), p.net >= 0 ? 'good' : 'bad')):null);
 
-      if(tab!=='accounting')el.append(LD.coldstoreCollectionPanel());
-      if(tab==='accounting'){el.append(accountingSnapshotPanel()||ui.card('مطالبات حسابداری',h('p','بسته آماده JSON یا سه گزارش کاردکس، مدارک انبار و لیست دریافت را برای تطبیق وارد کنید.')));}
+      if(!['accounting','codes','reservations','growers'].includes(tab))el.append(LD.coldstoreCollectionPanel(true));
+      if(['codes','reservations','growers'].includes(tab)){el.append(LD.coldstoreUI.panel(tab));}
+      else if(tab==='accounting'){el.append(accountingSnapshotPanel()||ui.card('مطالبات حسابداری',h('p','بسته آماده JSON یا سه گزارش کاردکس، مدارک انبار و لیست دریافت را برای تطبیق وارد کنید.')));}
       else if (tab === 'stock') {
         const byRoom = LD.groupBy(active, (l) => l.room || 'بدون اتاق');
         const rs = rooms();
@@ -303,6 +305,7 @@
     const divisor=unit==='rial'?10:1,groups=new Map(),pending=[];
     for(const r of stock.rows){
       const g=groups.get(r.contract)||{code:r.contract,name:r.name,product:r.product,parts:[],initial:0,released:0,remaining:0,early:0,receipts:[]};
+      if(g.product!==r.product)g.mixedProducts=true;
       g.parts.push(r.partition);g.initial+=r.kgIn;g.released+=r.kgOut;g.remaining+=r.kgLeft;
       g.early+=LD.sum(r.movements.filter(m=>m.type==='ورود'&&m.date<start),m=>m.kg);
       groups.set(r.contract,g);
@@ -324,17 +327,26 @@
         else if(/درجه\s*1(?:$|\s)/.test(product)||generic==='grade1'){rate=Number(grade1);grade='درجه ۱';}
       }else if(/^انگور(?:$|\s)/.test(product))rate=Number(grape);
       else if(/^خرما(?:$|\s)/.test(product))rate=Number(dateRate);
-      const fee=rate>0&&(!g.early||early==='yes')&&stock.date<=F.seasonBounds(stock.date).end?Math.round(g.initial*rate):null;
+      const fee=!g.mixedProducts&&rate>0&&(!g.early||early==='yes')&&stock.date<=F.seasonBounds(stock.date).end?Math.round(g.initial*rate):null;
       if(fee!==null&&!Number.isSafeInteger(fee))throw new Error('مبلغ قرارداد خارج از محدوده معتبر است');
       const paid=LD.sum(g.receipts,r=>r.amount), uncertain=pending.some(r=>r.candidates.includes(g.code));
       const balance=fee===null||uncertain?null:Math.max(0,fee-paid);
       return {...g,grade,rate,fee,paid,balance,overpaid:fee===null?null:Math.max(0,paid-fee),ratio:g.initial?g.released/g.initial:0,alert:g.initial>0&&g.released>g.initial/2&&(balance===null||balance>0)};
     }).sort((a,b)=>Number(a.code)-Number(b.code));
-    return {version:1,year,stockDate:stock.date,receiptDate:receipts.date,receiptFrom:receipts.from,options:{unit,grade1:Number(grade1),grade2:Number(grade2),grape:Number(grape),dateRate:Number(dateRate),generic,early,partition},rows,pending,sourceReceipts:receipts.rows,documents:stock.documents.size};
+    const productCodes=LD.coldstore?.reconcileCodes(stock,receipts,options,year);
+    return {version:1,...(productCodes?{productCodes}:{}),year,stockDate:stock.date,receiptDate:receipts.date,receiptFrom:receipts.from,options:{unit,grade1:Number(grade1),grade2:Number(grade2),grape:Number(grape),dateRate:Number(dateRate),generic,early,partition},rows,pending,sourceReceipts:receipts.rows,documents:stock.documents.size};
   }
   function saveAccountingSnapshot(snapshot){
     const old=LD.state.data.settings.csAccountingSnapshot;
-    if(old&&(old.year!==snapshot.year||old.stockDate>snapshot.stockDate||old.receiptDate>snapshot.receiptDate||old.receiptFrom<snapshot.receiptFrom||old.sourceReceipts.some(r=>!snapshot.sourceReceipts.some(n=>JSON.stringify(r)===JSON.stringify(n)))))throw new Error('گزارش جدید فصل متفاوت یا فاقد اطلاعات قبلی است؛ ابتدا نیازمند تطبیق دستی');
+    if(old&&old.year!==snapshot.year){
+      if(!LD.coldstore||snapshot.year<old.year)throw new Error('فصل قدیمی را روی گزارش جاری ثبت نکنید');
+      LD.db.setSettings({[LD.coldstore.field('snapshot',old.year)]:old,csAccountingSnapshot:snapshot});return;
+    }
+    if(old&&(old.stockDate>snapshot.stockDate||old.receiptDate>snapshot.receiptDate||old.receiptFrom<snapshot.receiptFrom||old.sourceReceipts.some(r=>!snapshot.sourceReceipts.some(n=>JSON.stringify(r)===JSON.stringify(n)))))throw new Error('گزارش جدید فصل متفاوت یا فاقد اطلاعات قبلی است؛ ابتدا نیازمند تطبیق دستی');
+    if(old?.productCodes&&snapshot.productCodes){
+      const next=new Map(snapshot.productCodes.rows.flatMap(g=>g.movements.map(m=>[JSON.stringify([m.type,m.id,m.contract,m.partition]),JSON.stringify(m)])));
+      if(old.productCodes.rows.some(g=>g.movements.some(m=>next.get(JSON.stringify([m.type,m.id,m.contract,m.partition]))!==JSON.stringify(m))))throw new Error('مدارک پیشین در گزارش جدید تغییر کرده یا حذف شده‌اند؛ نیازمند تطبیق دستی');
+    }
     if(JSON.stringify(old)!==JSON.stringify(snapshot))LD.db.setSettings({csAccountingSnapshot:snapshot});
   }
   function accountingSnapshotPanel(compact=false){
@@ -389,7 +401,7 @@
           ...[['grade1','سیب درجه ۱'],['grade2','سیب درجه ۲'],['grape','انگور'],['dateRate','خرما']].map(([k,label])=>({k,label:label+' (تومان/کیلو؛ صفر = نامشخص)',type:'money',required:true})),
           {k:'generic',label:'سیب بدون درجه',type:'select',required:true,options:[['unknown','نیازمند رسیدگی'],['grade1','درجه ۱']]},
           {k:'early',label:'ورود قبل از مهر',type:'select',required:true,options:[['no','نیازمند رسیدگی'],['yes','کل وزن مشمول دوره']]},
-          {k:'partition',label:'تطبیق کد پارتیشن با نام مشتری',type:'select',required:true,options:[['no','فقط شماره قرارداد'],['yes','تطبیق یکتا با پارتیشن']]},
+          {k:'partition',label:'تطبیق کد محصول با نام مشتری',type:'select',required:true,options:[['no','فقط شماره قرارداد'],['yes','تطبیق یکتا با کد محصول']]},
         ],extra:()=>h('p.muted','هیچ تراکنش بانکی ایجاد نمی‌شود. گزارش مستقلی برای کنترل مطالبات ذخیره خواهد شد.'),
         onSave:async v=>{
           try{
@@ -397,7 +409,7 @@
             const message=LD.fmt(s.rows.length)+' قرارداد، '+LD.fmt(s.sourceReceipts.length)+' دریافت؛ دریافت تخصیص‌یافته '+LD.money(LD.sum(s.rows,r=>r.paid))+' تومان؛ '+LD.fmt(s.pending.length)+' دریافت نیازمند رسیدگی. آیا ثبت شود؟';
             if(!await ui.confirm(message,'ثبت گزارش حسابداری',false))return false;
             await LD.backups.createManual();
-            saveAccountingSnapshot(s);await LD.checkpoint();sessionStorage.setItem('ld.cstab','accounting');LD.router.refresh();LD.toast('گزارش تطبیق حسابداری در این دستگاه ذخیره شد؛ وضعیت همگام‌سازی را بررسی کنید');
+            saveAccountingSnapshot(s);await LD.checkpoint();sessionStorage.setItem('ld.cstab',LD.coldstoreUI?'codes':'accounting');LD.router.refresh();LD.toast('گزارش تطبیق حسابداری در این دستگاه ذخیره شد؛ وضعیت همگام‌سازی را بررسی کنید');
           }catch(e){LD.toast(e.message,'warn');return false;}
         }});
       }catch(e){LD.toast(e.message,'warn');}
@@ -440,11 +452,12 @@
       const move={id,type,contract,partition,name,product,date:when,box,kg};
       documents.set(docKey,move);
       const cg=contracts.get(contract)||{name,product,box:0,kg:0};
-      if(cg.name!==name||cg.product!==product)throw new Error('نام یا محصول قرارداد ناسازگار است: '+contract);
+      if(cg.name!==name)throw new Error('نام مشتری قرارداد ناسازگار است: '+contract);
       const incoming=type==='ورود', sign=incoming?1:-1;
       cg.box+=sign*box;cg.kg+=sign*kg;contracts.set(contract,cg);
       if(card&&(!eq(cg.box,LD.strictNum(c[0]))||!eq(cg.kg,LD.strictNum(c[1]))))throw new Error('مانده تجمعی کاردکس ناسازگار است: '+contract);
       const g=groups.get(key)||{contract,partition,name,product,boxIn:0,kgIn:0,boxOut:0,kgOut:0,movements:[],rooms:new Set()};
+      if(g.name!==name||g.product!==product)throw new Error('نام یا نوع محصول برای کد یکسان نیست: '+partition);
       const b=incoming?'boxIn':'boxOut',k=incoming?'kgIn':'kgOut';
       g[b]+=box;g[k]+=kg;totals[b]+=box;totals[k]+=kg;g.movements.push(move);
       if(incoming&&(!g.inDate||when<g.inDate))g.inDate=when;
@@ -592,6 +605,7 @@
   LD.pages['coldstore-review']={
     title:'نیازمند رسیدگی',
     render(el){
+      if(LD.coldstoreUI?.reviewCount())el.append(ui.card('رسیدگی به گزارش کد محصول',h('p',LD.faNum(LD.coldstoreUI.reviewCount())+' مورد در گزارش مالی کد محصول'),h('button.btn',{onclick:()=>{sessionStorage.setItem('ld.cstab','codes');LD.router.go('coldstore');}},'مشاهده کدهای محصول')));
       const items=F.coldstoreReviewItems(), search=h('input.search',{type:'search',placeholder:'نام مشتری، قرارداد یا نوع مغایرت…','aria-label':'جستجوی موارد رسیدگی'});
       const list=h('div.review-list');
       const label=i=>i.key==='import-issue'?'آخرین ورود ناموفق گزارش انبار':[

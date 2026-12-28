@@ -46,6 +46,8 @@ LD.fin = {
     if (col === 'assets' && (!nn(v.qty) || !nn(v.value) || !nn(v.buyPrice))) return badAmount;
     if (col === 'csLots') {
       const old=v.id&&LD.db.get(col,v.id);
+      if(LD.coldstore&&v.productYear!==''&&v.productYear!=null&&(!Number.isInteger(Number(v.productYear))||Number(v.productYear)<1300||Number(v.productYear)>1600))return 'فصل شمسی کد محصول معتبر نیست';
+      if(LD.coldstore&&v.partition&&!LD.coldstore.code(v.partition))return 'کد محصول باید عدد باشد';
       if(old?.warehouseStock && ['personId','code','partition','inDate'].some(k=>String(old[k]??'')!==String(v[k]??''))) return 'هویت و تاریخ پایه قرارداد پیوندخورده به گزارش قابل تغییر نیست؛ ابتدا تطبیق انجام شود';
       if (v.appleTariffYear!=null && (this.appleTariffYear(v)!==v.appleTariffYear || !['grade1','grade2'].includes(v.appleGrade))) return 'فصل یا مبنای تعرفه سیب تغییر کرده؛ درجه را مجدداً انتخاب یا نرخ دستی را تأیید کنید';
       if (!nn(v.weightKg) || !whole(v.cartons) || (v.billing !== 'seasonal' && !nn(v.rate)) || !this.validDate(v.inDate) || (v.outDate && (!this.validDate(v.outDate) || v.outDate < v.inDate))) return 'وزن، تعداد، نرخ و تاریخ ورود/خروج را بررسی کنید';
@@ -65,6 +67,7 @@ LD.fin = {
       const old=LD.db.get(col,v.id);
       if(old?.warehouseStock){record.warehouseStock=old.warehouseStock;record.importKey=old.importKey;record.stockOnly=old.stockOnly;}
     }
+    if(col==='csLots'&&LD.coldstore&&record.partition&&!record.productYear&&!record.importKey&&!record.id){const j=LD.J.toJalali(record.inDate);record.productYear=j.jm>=6?j.jy:j.jy-1;}
     if (col === 'csLots' && !record.id && !record.code && !record.importKey) record.exitGroupId = LD.uid();
     if (['transactions','cheques'].includes(col) && record.csContractKey) {
       const payment = col==='cheques'?{...record,type:record.direction==='in'?'income':'expense'}:record;

@@ -1,0 +1,69 @@
+/* Synthetic business rules; no source data, network, or credentials. */
+const {test}=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'),vm=require('node:vm');
+function fixture(){
+ const LD={},c=vm.createContext({LD,window:{LD,addEventListener(){}},document:{addEventListener(){}},console,setTimeout,clearTimeout,Node:class{},Element:class{}});
+ for(const f of ['util','jalali','store','finance','coldstore'])vm.runInContext(fs.readFileSync('js/'+f+'.js','utf8'),c);
+ LD.todayISO=()=> '2026-12-26';LD.state.data=LD.defaultData();LD.changed=()=>{};const d=LD.state.data,C=LD.coldstore;
+ d.people=[{id:'p',name:'باغدار آزمایشی',role:'customer'},{id:'q',name:'دیگر آزمایشی',role:'customer'}];
+ const stock={rows:[{contract:'100',partition:'1',name:'باغدار آزمایشی',product:'سیب درجه 1',kgIn:100,kgOut:60,kgLeft:40,boxIn:10,boxOut:6,boxLeft:4,movements:[{id:'1',date:'2026-10-01',type:'ورود',kg:100},{id:'2',date:'2026-10-02',type:'خروج',kg:60}]},
+ {contract:'100',partition:'2',name:'باغدار آزمایشی',product:'سیب درجه 2',kgIn:100,kgOut:50,kgLeft:50,boxIn:10,boxOut:5,boxLeft:5,movements:[{id:'3',date:'2026-10-01',type:'ورود',kg:100},{id:'4',date:'2026-10-02',type:'خروج',kg:50}]}]};
+ const options={unit:'rial',partition:'yes',grade1:100,grade2:50,grape:100,dateRate:25,generic:'grade1',early:'yes'};
+ const receipt=(id,desc,cash,reason='حق الحفاظ')=>({id,desc,cash,cheque:0,reason,name:'باغدار آزمایشی',date:'2026-10-03'});
+ const snapshot=(rs=[])=>{d.settings.csAccountingSnapshot={year:1405,stockDate:'2026-10-03',receiptDate:'2026-10-03',options,productCodes:C.reconcileCodes(stock,{rows:rs},options,1405),rows:[]};};
+ const r=code=>C.accounts(1405).rows.find(r=>r.code===code);
+ const reserve=(extra={})=>({personId:'p',year:1405,codes:'۱، ۲',reservedKg:400,date:'2026-09-01',status:'open',...extra});
+ return {LD,C,d,stock,options,receipt,snapshot,r,reserve};
+}
+test('one contract multiple product codes: correct independent grade, payment, strict half threshold',()=>{
+ const {C,snapshot,receipt,r}=fixture();snapshot([receipt('a','کد ۱',20000),receipt('b','کد ۲',10000)]);
+ // Persian numeral normalization happens in parser; direct code reconciliation should support it too
+ assert.equal(r('1').fee,10000);assert.equal(r('2').fee,5000);
+ assert.equal(r('1').paid,2000);assert.equal(r('2').paid,1000);
+ assert.equal(r('1').alert,true);assert.equal(r('2').alert,false);
+});
+test('ambiguous contract-level and name-only receipts are not divided between product codes',()=>{
+ const {C,snapshot,receipt,r}=fixture();snapshot([receipt('a','کد 100',9000),receipt('b','',1000)]);
+ assert.equal(C.accounts(1405).pending.length,2);assert.equal(r('1').paid,0);assert.equal(r('1').balance,null);assert.equal(r('2').balance,null);
+});
+test('reservation retains original requested weight, revised capacity, final shortfall, season reuse',()=>{
+ const {C,snapshot,reserve}=fixture();snapshot();
+ assert.equal(C.saveReservation(reserve()),null);let p=C.reservations(1405)[0];
+ assert.equal(p.actual,200);assert.equal(p.originalKg,400);assert.equal(p.unused,200);assert.equal(p.final,false);
+ assert.equal(C.saveReservation(reserve({reservedKg:300,status:'complete'}),p.id),null);p=C.reservations(1405)[0];
+ assert.equal(p.originalKg,400);assert.equal(p.reservedKg,300);assert.equal(p.variance,-200);assert.equal(p.unused,0);assert.equal(p.history.length,1);
+ assert.notEqual(C.saveReservation(reserve({personId:'q'})),null);
+ assert.equal(C.saveReservation(reserve({year:1406,personId:'q'})),null);
+ assert.notEqual(C.saveReservation(reserve({status:'cancelled'}),p.id),null);
+});
+test('fixed amount applied once per product code, flat and per-kg discounts, service debt and no ledger mutation',()=>{
+ const {C,d,snapshot,receipt,r}=fixture();snapshot([receipt('a','کد 1',80000),receipt('b','کد 1',10000,'باسکول')]);
+ assert.equal(C.saveTerms(1405,'1',r('1').name,{mode:'fixed',rate:10000}),null);
+ assert.equal(C.saveCharge(1405,'1',r('1').name,{kind:'service',amount:1500,date:'2026-10-02',note:'باسکول'}),null);
+ assert.equal(C.saveCharge(1405,'1',r('1').name,{kind:'discountRate',amount:10,date:'2026-10-02',note:'توافق'}),null);
+ assert.equal(C.saveCharge(1405,'1',r('1').name,{kind:'discount',amount:1000,date:'2026-10-02',note:'توافق دوم'}),null);
+ assert.equal(r('1').fee,8000);assert.equal(r('1').rentBalance,0);assert.equal(r('1').serviceBalance,500);assert.equal(r('1').balance,500);assert.equal(r('1').alert,false);assert.equal(r('1').serviceAlert,true);assert.equal(d.transactions.length,0);
+});
+test('unclassified receipt reduces total balance without silently clearing service or rent components',()=>{
+ const {C,snapshot,receipt,r}=fixture();snapshot([receipt('a','کد 1',100000,'علی الحساب')]);
+ assert.equal(r('1').balance,0);assert.equal(r('1').rentBalance,null);assert.ok(r('1').alert);assert.equal(r('1').unknownPaid,10000);
+ assert.equal(C.allocateReceipt(1405,'1',r('1').name,r('1').receipts[0],'rent'),null);assert.equal(r('1').alert,false);
+});
+test('daily kg-days and agreed excess after fixed-duration term; no automatic extra rate',()=>{
+ const {C,snapshot,r}=fixture();snapshot();
+ assert.equal(C.kgDays(r('1'),'2026-10-01','2026-10-03'),240);
+ assert.equal(C.kgDays(r('1'),'2026-10-02','2026-10-03'),140);
+ assert.equal(C.kgDays(r('1'),'2026-10-03','2026-10-03'),40);
+ assert.equal(C.saveTerms(1405,'1',r('1').name,{mode:'daily',rate:10}),null);assert.equal(r('1').fee,2400);
+ assert.equal(C.saveTerms(1405,'1',r('1').name,{mode:'term',rate:25,end:'2026-10-02'}),null);assert.equal(r('1').fee,null);
+ assert.equal(C.saveTerms(1405,'1',r('1').name,{mode:'term',rate:25,end:'2026-10-02',extraAmount:600,extraThrough:'2026-10-03',extraNote:'توافق فاکتور'}),null);assert.equal(r('1').fee,3100);
+});
+test('old single-code report readable, multi-code report not divided, read does not mutate data',()=>{
+ const {C,d}=fixture();d.settings.csAccountingSnapshot={year:1405,stockDate:'2026-10-03',receiptDate:'2026-10-03',rows:[{code:'101',parts:['2'],name:'باغدار آزمایشی',product:'سیب',initial:50,released:30,remaining:20,fee:5000,paid:0,balance:5000,receipts:[]},{code:'102',parts:['3','4'],name:'باغدار آزمایشی',product:'سیب',initial:100,released:30,remaining:70,fee:10000,paid:0,balance:10000,receipts:[]}],pending:[]};
+ const before=JSON.stringify(d);const a=C.accounts(1405);assert.equal(a.rows.length,1);assert.equal(a.rows[0].code,'2');assert.equal(a.rows[0].fee,5000);assert.equal(a.unresolved.length,1);assert.equal(JSON.stringify(d),before);
+});
+test('different reservation edits survive existing three-way sync via independent settings keys',()=>{
+ const {C,LD,d,reserve,snapshot}=fixture();snapshot();const base=LD.clone(d);
+ assert.equal(C.saveReservation(reserve()),null);const local=LD.clone(d);
+ LD.state.data=LD.clone(base);assert.equal(C.saveReservation(reserve({personId:'q',codes:'9'})),null);const remote=LD.clone(LD.state.data);
+ const merged=LD.mergeThree(base,local,remote);LD.state.data=merged;assert.equal(C.records('reservation').length,2);
+});
