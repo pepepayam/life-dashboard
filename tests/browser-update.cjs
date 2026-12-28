@@ -9,7 +9,7 @@ const server=createPreview({assetTransform:(name,bytes)=>{
   if(!release)return bytes;
   if(name==='sw.js')return bytes.toString().replace(version,next);
   if(name==='index.html')return bytes.toString().replace('نسخه ۲۳ | داشبورد زندگی','نسخه ۲۴ | داشبورد زندگی');
-  if(name==='js/updates.js')return bytes.toString().replace("const version = '۲۳'","const version = '۲۳'");
+  if(name==='js/updates.js')return bytes.toString().replace("const version = '۲۳'","const version = '۲۴'");
   return bytes;
 }});
 (async()=>{
