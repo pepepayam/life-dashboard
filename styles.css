@@ -734,3 +734,7 @@ input.invalid { border-color: var(--bad); }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .urgent-contract-code { color: #ffaaaa; background: #3a1a1a; }
 }
+
+/* A local journal confirmation is distinct from remote synchronization. */
+#save-status[data-s="saved"], #save-status[data-s="local"], #save-status[data-s="offline"] {color:var(--good);}
+#save-status[data-s="recovering"], #save-status[data-s="waiting"] {color:var(--warn);}

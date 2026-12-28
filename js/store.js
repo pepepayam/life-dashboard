@@ -111,7 +111,7 @@ LD.touch = () => { LD.state.dirty = true; LD.state.generation++; };
 LD.setSaveStatus = (s, msg) => {
   const el = document.getElementById('save-status');
   if (!el) return;
-  const map = { pending: 'در حال تغییر…', saving: 'در حال ذخیره…', saved: 'ذخیره شد', error: 'خطا در ذخیره', offline: 'فقط روی این دستگاه', waiting: 'ذخیره محلی؛ در انتظار همگام‌سازی' };
+  const map = { pending: 'در حال تغییر…', saving: 'در حال ذخیره…', saved: 'ذخیره و همگام‌سازی تأیید شد', local: 'ذخیره محلی تأیید شد', recovering: 'در حال بازیابی اتصال ذخیره محلی…', error: 'خطا در ذخیره', offline: 'ذخیره محلی؛ فقط روی این دستگاه', waiting: 'ذخیره محلی؛ در انتظار همگام‌سازی' };
   el.textContent = msg || map[s];
   el.dataset.s = s;
 };
@@ -374,6 +374,7 @@ LD.checkpoint = () => {
       }
       st.stamp = record.stamp; st.durable = generation; st.cacheError = false;
       if (st.backend === 'local' && st.generation === generation) st.dirty = false;
+      if (!st.saving) LD.setSaveStatus(st.generation!==generation?'pending':st.backend==='local'?'offline':st.dirty?'waiting':'local');
       LD.backups?.afterCheckpoint(checkpointScope,text,checkpointSession).catch(()=>{});
       return {text,snapshot,generation};
     } catch (e) {
@@ -573,6 +574,15 @@ LD.rotatePassword = password => LD.exclusive(async()=>{
   st.generation++;
   await LD.checkpoint();
   if(st.dirty)LD.scheduleSave();
+  return true;
+});
+LD.repairLocal = () => LD.exclusive(async()=>{
+  if(!LD.state.data || !LD.state.session)throw new Error('ابتدا داده را باز کنید');
+  LD.setSaveStatus('recovering');
+  const db=LD.idb.db;
+  if(db)LD.idb.invalidate(db);
+  await LD.checkpoint();
+  if(LD.state.cacheError||LD.state.durable!==LD.state.generation)throw new Error('تغییر جدید در انتظار ذخیره است؛ دوباره بررسی کنید');
   return true;
 });
 LD.syncNow = async () => {

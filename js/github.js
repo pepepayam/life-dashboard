@@ -113,9 +113,17 @@ LD.github = (() => {
     setCfg({ owner, repo, connected: true });
     return { owner, repo };
   }
+  // Read-only connection test, no file or credential mutation.
+  async function verifyConnection() {
+    const c=cfg(),t=await token();
+    if(!t)throw Error('توکن GitHub وارد نشده؛ اتصال را دوباره برقرار کنید.');
+    const info=await call('GET',repositoryPath(c),null,t);
+    if(!info||info.private!==true)throw Error('دسترسی به مخزن خصوصی تأیید نشد؛ توکن یا نام مخزن را بررسی کنید.');
+    return true;
+  }
   async function logout() { await LD.credentials.del('gh.token'); setCfg({ connected: false }); }
 
-  return { read, readVersion, write, connect, logout, cfg, setCfg,backupRead,backupPut,backupList };
+  return { read, readVersion, write, connect, logout, verifyConnection, cfg, setCfg,backupRead,backupPut,backupList };
 })();
 
 LD.backends.github = {

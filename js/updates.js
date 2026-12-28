@@ -1,21 +1,26 @@
 /* PWA release lifecycle: never reload a live session without an explicit click. */
 'use strict';
 LD.updates = (() => {
-  const version = '۱۹';
+  const version = '۲۰';
   // Report the code actually loaded in this tab, not the waiting worker.
   const tabTitle = page => 'نسخه '+version+' | داشبورد زندگی'+(page&&page!=='داشبورد'?' — '+page:'');
   let registration, started=false, ready=false, switched=false, applying=false, lastCheck=0, checkJob, previous, finishActivation;
   const watched=new WeakSet();
-  let banner, message, action;
-  function show(text='نسخه جدید آماده است. پس از به‌روزرسانی دوباره وارد شوید.') {
+  let banner, message, action, emergency;
+  function show(text='نسخه جدید آماده است. پس از به‌روزرسانی دوباره وارد شوید.',offerBackup=false) {
     if (!banner) {
       message=LD.h('span',{role:'status','aria-live':'polite'});
       action=LD.h('button.btn.primary',{type:'button',onclick:apply},'به‌روزرسانی');
-      banner=LD.h('div.update-notice.no-print',{id:'update-notice'},message,action);
+      emergency=LD.h('button.btn',{type:'button',hidden:true,onclick:async()=>{
+        try{const r=await LD.backups.emergencyDownload();LD.toast(r.current&&r.complete?'درخواست دانلود پشتیبان رمزدار ارسال شد':'نسخه رمزدار برای بازیابی آماده شد؛ آخرین تغییرات را دوباره بررسی کنید');}
+        catch(e){LD.toast(e.message,'warn');}
+      }},'دانلود پشتیبان رمزدار');
+      banner=LD.h('div.update-notice.no-print',{id:'update-notice'},message,action,emergency);
       document.body.append(banner);
     }
     message.textContent=text;
     action.disabled=applying;
+    emergency.hidden=!LD.state?.data||!(offerBackup||LD.state.cacheError);
   }
   function watch(worker) {
     if(!worker || watched.has(worker))return;
@@ -77,6 +82,8 @@ LD.updates = (() => {
     try {
       await LD.exclusive(async()=>{
         await secure();
+        if(LD.state.data)await LD.backups.beforeUpdate();
+        await secure();
         if(!switched) {
           const worker=registration?.waiting;
           if(!worker)throw Error('نسخه هنوز در حال آماده شدن است؛ دوباره تلاش کنید.');
@@ -92,7 +99,7 @@ LD.updates = (() => {
         location.reload();
       });
     } catch(e) {
-      applying=false;show(e.message || 'به‌روزرسانی متوقف شد؛ اطلاعات شما حفظ می‌شود.');
+      applying=false;show(e.message || 'به‌روزرسانی متوقف شد؛ اطلاعات شما حفظ می‌شود.',true);
     }
   }
   async function start() {

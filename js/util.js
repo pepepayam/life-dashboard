@@ -111,44 +111,79 @@ LD.toast = (msg, kind = '') => {
 /* IndexedDB کوچک برای کش و نگهداری handle پوشه */
 LD.idb = {
   db: null,
+  opening: null,
+  // A closed IDBDatabase must never be reused. Do not delete or upgrade the database.
+  invalidate(db) {
+    if (this.db === db) this.db = null;
+    try { db.close(); } catch (_) {}
+  },
   open() {
     if (this.db) return Promise.resolve(this.db);
-    return new Promise((res, rej) => {
+    if (this.opening) return this.opening;
+    const request = new Promise((res, rej) => {
       const r = indexedDB.open('lifedashboard', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('kv');
-      r.onsuccess = () => { this.db = r.result; res(this.db); };
+      let abandoned = false;
+      r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('kv')) r.result.createObjectStore('kv'); };
+      r.onblocked = () => { abandoned = true; rej(new Error('پایگاه داده توسط تب دیگری در حال استفاده است؛ تب دیگر را بررسی کنید.')); };
       r.onerror = () => rej(r.error);
-    });
-  },
-  async get(k) { const db = await this.open(); return new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
-  async set(k, v) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error); }); },
-  async getOrCreate(k,value) { const db=await this.open(); return new Promise((res,rej)=>{
-    const tx=db.transaction('kv','readwrite'), store=tx.objectStore('kv'), q=store.get(k);
-    let result;
-    q.onsuccess=()=>{result=q.result??value;if(q.result==null)store.put(value,k);};
-    tx.oncomplete=()=>res(result);tx.onerror=tx.onabort=()=>rej(tx.error);
-  }); },
-  async setMany(values) { const db=await this.open(); return new Promise((res,rej)=>{
-    const tx=db.transaction('kv','readwrite'), store=tx.objectStore('kv');
-    for(const [key,value] of Object.entries(values))store.put(value,key);
-    tx.oncomplete=()=>res(); tx.onerror=tx.onabort=()=>rej(tx.error);
-  }); },
-  async compareAndSet(k, expected, value) {
-    const db = await this.open();
-    return new Promise((res, rej) => {
-      const tx = db.transaction('kv', 'readwrite'), store = tx.objectStore('kv'), q = store.get(k);
-      let matched = false;
-      q.onsuccess = () => {
-        if ((q.result?.stamp ?? null) === expected) { matched = true; store.put(value, k); }
+      r.onsuccess = () => {
+        const db = r.result;
+        if (abandoned) { db.close(); return; }
+        db.onclose = () => { if (this.db === db) this.db = null; };
+        db.onversionchange = () => this.invalidate(db);
+        this.db = db;
+        res(db);
       };
-      tx.oncomplete = () => res(matched);
-      tx.onerror = tx.onabort = () => rej(tx.error);
     });
+    this.opening = request.finally(() => { this.opening = null; });
+    return this.opening;
   },
-  async keys() { const db = await this.open(); return new Promise((res, rej) => {
-    const q = db.transaction('kv').objectStore('kv').getAllKeys(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
-  }); },
-  async del(k) { const db = await this.open(); return new Promise((res) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').delete(k); t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error); }); },
+  async withTransaction(mode, work) {
+    // Retry only a synchronous failure BEFORE a transaction began. Never replay a write
+    // or CAS after it may have committed, and never recreate missing credentials on error.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const db = await this.open();
+      let tx;
+      try { tx = db.transaction('kv', mode); }
+      catch (e) {
+        if (e.name !== 'InvalidStateError') throw e;
+        this.invalidate(db);
+        if (attempt) throw e;
+        if (LD.state?.data) LD.setSaveStatus?.('recovering','در حال بازیابی اتصال ذخیره محلی…');
+        continue;
+      }
+      try { return await work(tx); }
+      catch(e) { try { tx.abort(); } catch (_) {} throw e; }
+    }
+  },
+  get(k) { return this.withTransaction('readonly',tx=>new Promise((res,rej)=>{
+    const q=tx.objectStore('kv').get(k); let result;
+    q.onsuccess=()=>{result=q.result;};tx.oncomplete=()=>res(result);tx.onerror=tx.onabort=()=>rej(tx.error??q.error??new Error('خواندن محلی ناموفق بود'));
+  })); },
+  set(k,v) { return this.withTransaction('readwrite',tx=>new Promise((res,rej)=>{
+    tx.objectStore('kv').put(v,k);tx.oncomplete=()=>res();tx.onerror=tx.onabort=()=>rej(tx.error??new Error('ذخیره محلی ناموفق بود'));
+  })); },
+  getOrCreate(k,value) { return this.withTransaction('readwrite',tx=>new Promise((res,rej)=>{
+    const store=tx.objectStore('kv'),q=store.get(k);let result;
+    q.onsuccess=()=>{result=q.result??value;if(q.result==null)store.put(value,k);};
+    tx.oncomplete=()=>res(result);tx.onerror=tx.onabort=()=>rej(tx.error??new Error('تراکنش محلی کامل نشد'));
+  })); },
+  setMany(values) { return this.withTransaction('readwrite',tx=>new Promise((res,rej)=>{
+    const store=tx.objectStore('kv');for(const [key,value] of Object.entries(values))store.put(value,key);
+    tx.oncomplete=()=>res();tx.onerror=tx.onabort=()=>rej(tx.error??new Error('تراکنش محلی کامل نشد'));
+  })); },
+  compareAndSet(k,expected,value) { return this.withTransaction('readwrite',tx=>new Promise((res,rej)=>{
+    const store=tx.objectStore('kv'),q=store.get(k);let matched=false;
+    q.onsuccess=()=>{if((q.result?.stamp??null)===expected){matched=true;store.put(value,k);}};
+    tx.oncomplete=()=>res(matched);tx.onerror=tx.onabort=()=>rej(tx.error??new Error('تراکنش محلی کامل نشد'));
+  })); },
+  keys() { return this.withTransaction('readonly',tx=>new Promise((res,rej)=>{
+    const q=tx.objectStore('kv').getAllKeys();let result;
+    q.onsuccess=()=>{result=q.result;};tx.oncomplete=()=>res(result);tx.onerror=tx.onabort=()=>rej(tx.error??q.error??new Error('خواندن محلی ناموفق بود'));
+  })); },
+  del(k) { return this.withTransaction('readwrite',tx=>new Promise((res,rej)=>{
+    tx.objectStore('kv').delete(k);tx.oncomplete=()=>res();tx.onerror=tx.onabort=()=>rej(tx.error??new Error('تراکنش محلی کامل نشد'));
+  })); },
 };
 
 LD.downloadFile = (name, content, type = 'text/plain') => {

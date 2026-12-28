@@ -273,18 +273,21 @@
     title: 'تنظیمات',
     async render(el) {
       const s = LD.state.data.settings, trial=LD.app.trial(), od = trial?{}:LD.onedrive.cfg();
-      const beName = await LD.backend().name();
-      const mirrorName = LD.state.backend === 'github' ? await LD.backends.folder.name() : '';
+      const beName = await LD.backend().name().catch(()=> 'نام محل ذخیره قابل خواندن نیست');
+      const mirrorName = LD.state.backend === 'github' ? await LD.backends.folder.name().catch(()=> 'وضعیت پوشه نامشخص') : '';
       const fileIn = (accept, fn) => { const i = h('input', { type: 'file', accept, style: { display: 'none' }, onchange: (e) => e.target.files[0] && fn(e.target.files[0]) }); document.body.append(i); i.click(); setTimeout(() => i.remove(), 60000); };
       const clientIn = h('input', { type: 'text', value: od.clientId || '', placeholder: 'Application (client) ID', dir: 'ltr' });
       el.append(
         ui.card('ذخیره‌سازی و همگام‌سازی', h('div.set-grid',
           h('p', 'محل فعلی داده: ', h('b', LD.backends[LD.state.backend].label), ' — ', h('code', beName)),
+          h('p.small',LD.state.cacheError?'ذخیره محلی تأیید نشده است؛ صفحه را نبندید و پشتیبان رمزدار بگیرید.':LD.state.durable===LD.state.generation?'نسخه محلی تأیید شده؛ وضعیت همگام‌سازی جداگانه بررسی شود.':'ذخیره محلی در انتظار تأیید است.'),
           h('p.muted.small', 'آخرین ذخیره: ' + J.fmt(LD.state.data.meta.savedAt.slice(0, 10)) + ' ' + new Date(LD.state.data.meta.savedAt).toLocaleTimeString('fa-IR')),
           LD.state.backend === 'github' ? h('p.small', 'نسخه کپی روی این کامپیوتر: ', h('b', mirrorName || 'ندارد')) : null,
           h('div.btn-row',
             LD.state.backend === 'github' && LD.backends.folder.supported() ? h('button.btn', { onclick: async () => { try { await LD.backends.folder.pick(); if(await LD.save(true)) LD.toast('همگام‌سازی اصلی انجام شد؛ وضعیت کپی پوشه را بررسی کنید'); LD.router.refresh(); } catch (e) { if (e.name !== 'AbortError') LD.toast(e.message, 'warn'); } } }, ui.icon('folder', 16), mirrorName ? ' تغییر پوشه کپی' : ' کپی در پوشه OneDrive') : null,
             LD.state.backend === 'github' ? h('button.btn', { onclick: async () => { if (await ui.confirm('توکن GitHub از این دستگاه حذف و برنامه قفل شود؟', 'قطع اتصال')) { try { await LD.checkpoint(); await LD.github.logout(); localStorage.removeItem('ld.backend'); location.reload(); } catch(e) { LD.toast('ذخیره محلی تایید نشد؛ خروج متوقف شد','warn'); } } } }, 'قطع اتصال GitHub') : null,
+            h('button.btn',{onclick:async()=>{try{await LD.repairLocal();LD.toast('ذخیره محلی تأیید شد؛ همگام‌سازی جداگانه انجام می‌شود');LD.router.refresh();}catch(e){LD.toast(e.message,'warn');}}},'بررسی و بازیابی ذخیره محلی'),
+            LD.state.backend==='github'&&!trial?h('button.btn',{onclick:async()=>{try{await LD.github.verifyConnection();LD.toast('دسترسی خواندن مخزن خصوصی تأیید شد؛ برای آزمون همگام‌سازی از دکمه همگام‌سازی استفاده کنید');}catch(e){LD.toast(e.message,'warn');}}},'بررسی اتصال GitHub'):null,
             h('button.btn', { onclick: async () => { if(await LD.syncNow())LD.toast('همگام شد'); LD.router.refresh(); } }, ui.icon('sync', 16), ' همگام‌سازی اکنون'),
             trial?null:h('button.btn', { onclick: () => LD.app.switchStorage() }, 'تغییر محل ذخیره'),
             h('button.btn', { onclick: () => LD.app.lock() }, ui.icon('lock', 16), ' قفل کردن'),
@@ -320,7 +323,7 @@
           h('label.field', h('span.lbl', 'قفل خودکار پس از چند دقیقه بی‌کاری (۰ = هرگز)'), (() => { const i = h('input', { type: 'number', min: 0, value: s.autoLockMin }); i.addEventListener('change', () => LD.db.setSettings({ autoLockMin: Number(i.value) || 0 })); return i; })()),
           h('p.muted.small', 'رمزنگاری: AES-256-GCM با کلید مشتق از رمز (PBKDF2، ' + LD.fmt(LD.state.session.iter) + ' تکرار). برای رمزهای جدید ۶۰۰ هزار تکرار استفاده می‌شود. رمز عبور قابل بازیابی نیست.'))),
         ui.card('پشتیبان‌گیری، خروجی و ورود', h('div.btn-row',
-          h('button.btn', { onclick: async () => LD.downloadFile('life-data-backup-' + LD.todayISO() + '.ldb', await LD.crypto.encrypt(LD.state.session, LD.state.data), 'application/octet-stream') }, 'دانلود پشتیبان رمزدار (.ldb)'),
+          h('button.btn', { onclick: async () => {try{const r=await LD.backups.emergencyDownload();LD.toast(r.complete&&r.current?'درخواست دانلود پشتیبان رمزدار ارسال شد':'پشتیبان برای بازیابی آماده شد؛ کامل بودن یا جدیدترین تغییرات را بررسی کنید');}catch(e){LD.toast(e.message,'warn');}} }, 'دانلود پشتیبان رمزدار (.ldb)'),
           h('button.btn', { onclick: () => fileIn('.ldb', restoreLDB) }, 'بازیابی از پشتیبان'),
           h('button.btn.primary', { onclick: () => archiveDialog().catch(e=>LD.toast(e.message,'warn')) }, 'تاریخچه پشتیبان‌ها'),
           h('button.btn', { onclick: recoveryDialog }, 'نسخه‌های محلی و بازیابی'),

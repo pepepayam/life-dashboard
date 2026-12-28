@@ -61,7 +61,7 @@ function mockIdb() {
     const store = {get(k){const req={}; prior.then(()=>{req.result=map.get(k);req.onsuccess();tx.oncomplete();next();});return req;},put(v,k){map.set(k,v);}};
     tx.objectStore=()=>store; return tx;
   }};
-  return {map, get:async k=>map.get(k),set:async(k,v)=>map.set(k,v),del:async k=>map.delete(k),open:async()=>db,keys:async()=>[...map.keys()],compareAndSet:async(k,expected,v)=>{if((map.get(k)?.stamp??null)!==expected)return false;map.set(k,v);return true;}};
+  return {map, get:async k=>map.get(k),set:async(k,v)=>map.set(k,v),del:async k=>map.delete(k),open:async()=>db,withTransaction:async(mode,work)=>work(db.transaction('kv',mode)),keys:async()=>[...map.keys()],compareAndSet:async(k,expected,v)=>{if((map.get(k)?.stamp??null)!==expected)return false;map.set(k,v);return true;}};
 }
 test('credential migration, non-extractable key, encrypted records, tamper and logout', async () => {
   const c=context(), LD=load(c,'js/crypto.js','js/credentials.js');LD.idb=mockIdb();
@@ -171,4 +171,23 @@ test('CSV export safely treats text formulas as text, preserves actual numbers',
   const LD=load(c,'js/settings.js'),cell=LD.settingsTools.csvCell;
   for(const value of ['=1+1',' +1','-1+2','@test','\ttext','\rfoo'])assert.ok(cell(value).includes("'"));
   assert.equal(cell(-120),'-120');assert.equal(cell('متن, فارسی'),'"متن, فارسی"');
+});
+
+test('GitHub diagnostic validates private repository using GET only without deleting token or changing configuration',async()=>{
+  let privateRepo=true,invalid=false;const calls=[];
+  const fetch=async(url,opts)=>{
+    calls.push(opts.method);
+    if(invalid)return Response.json({message:'expired'},{status:401});
+    if(url.endsWith('/user'))return Response.json({login:'synthetic'});
+    if(url.endsWith('/repos/synthetic/data'))return Response.json({private:privateRepo});
+    throw Error('unexpected network');
+  };
+  const c=context({fetch}),LD=load(c,'js/crypto.js','js/credentials.js','js/github.js');LD.idb=mockIdb();
+  await LD.github.connect('synthetic-pat','synthetic/data');
+  const before=JSON.stringify(LD.github.cfg());
+  assert.equal(await LD.github.verifyConnection(),true);
+  privateRepo=false;await assert.rejects(LD.github.verifyConnection(),/مخزن خصوصی/);
+  privateRepo=true;invalid=true;await assert.rejects(LD.github.verifyConnection(),/منقضی/);
+  assert.equal(await LD.credentials.get('gh.token'),'synthetic-pat');
+  assert.equal(JSON.stringify(LD.github.cfg()),before);assert.ok(calls.every(x=>x==='GET'));
 });

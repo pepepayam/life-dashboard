@@ -231,3 +231,24 @@ test('phase integration: financial installment, encrypted checkpoint, backup, re
   assert.equal(reopened.fin.accountBalance(reopened.state.data.accounts[0]),-100);
   assert.equal(reopened.state.data.loans[0].paidCount,1);
 });
+
+test('pre-update backup is independently read back and a corrupted copy prevents activation',async()=>{
+  const {LD,m}=await setup();assert.equal(await LD.backups.beforeUpdate(),true);
+  const manual=(await LD.backups.list('local')).filter(x=>x.kind==='manual');
+  assert.equal(manual.length,1);assert.equal((await LD.backups.inspect(manual[0].text)).complete,true);
+  const get=LD.idb.get;LD.idb.get=async key=>{const r=await get(key);return key.startsWith('backup:v3:')&&key.includes(':manual:')&&r?{...r,text:'corrupt'}:r;};
+  await assert.rejects(LD.backups.beforeUpdate(),/پشتیبان/);
+  assert.ok(m.has(LD.replicaKey('local')));
+});
+test('emergency encrypted export works when all IDB operations fail and does not claim durable storage',async()=>{
+  const {LD}=await setup();let file;
+  LD.db.put('transactions',{type:'expense',amount:123456,date:LD.todayISO(),desc:'synthetic emergency'});
+  await LD.checkpoint();LD.state.cacheError=true;LD.state.durable=-1;
+  LD.idb.get=LD.idb.set=LD.idb.compareAndSet=async()=>{throw Error('database closed');};
+  LD.downloadFile=(name,text)=>file={name,text};
+  const r=await LD.backups.emergencyDownload();
+  assert.equal(r.complete,true);assert.equal(r.current,true);assert.match(file.name,/\.ldb$/);
+  assert.doesNotMatch(file.text,/synthetic emergency/);
+  assert.equal((await LD.crypto.decrypt(file.text,{session:LD.state.session})).data.transactions[0].amount,123456);
+  assert.equal(LD.state.cacheError,true);assert.equal(LD.state.durable,-1);
+});

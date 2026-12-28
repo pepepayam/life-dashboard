@@ -22,14 +22,14 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await context.route(url=>url.origin!==origin,route=>route.abort());
     const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(String(e)));
     await page.goto(origin);
-    assert.equal(await page.title(),'نسخه ۱۹ | داشبورد زندگی');
+    assert.equal(await page.title(),'نسخه ۲۰ | داشبورد زندگی');
     await page.getByRole('button',{name:/فقط همین دستگاه/}).click();
     await page.getByRole('heading',{name:'ساخت داشبورد جدید'}).waitFor();
     await page.getByPlaceholder('رمز عبور',{exact:true}).fill('Synthetic-local-only-123!');
     await page.getByPlaceholder('تکرار رمز عبور',{exact:true}).fill('Synthetic-local-only-123!');
     await page.getByRole('button',{name:'ساخت',exact:true}).click();
     await page.locator('.balance-card').waitFor();
-    assert.equal(await page.title(),'نسخه ۱۹ | داشبورد زندگی');
+    assert.equal(await page.title(),'نسخه ۲۰ | داشبورد زندگی');
     assert.equal(await page.evaluate(()=>LD.state.backend),'local');
     assert.equal(await page.evaluate(()=>document.body.dataset.trial),'local');
     await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
@@ -43,10 +43,23 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     assert.equal(await page.evaluate(()=>LD.db.list('transactions').length),1);
     assert.equal(await page.evaluate(()=>LD.db.list('transactions')[0].amount),123000);
     await page.evaluate(()=>LD.checkpoint());
+    // Real IndexedDB close (normal close does not send onclose). Credential key and
+    // ciphertext must survive reconnect; then do another close immediately before checkpoint.
+    assert.equal(await page.evaluate(async()=>{
+      await LD.credentials.set('synthetic.recovery','fake-only-value');
+      const old=await LD.idb.open();old.close();
+      const value=await LD.credentials.get('synthetic.recovery');
+      const reopened=LD.idb.db!==old;
+      const second=LD.idb.db;second.close();
+      await LD.checkpoint();
+      const local=await LD.idb.get(LD.replicaKey(LD.state.scope));
+      const decoded=await LD.crypto.decrypt(local.text,{session:LD.state.session});
+      return reopened&&LD.idb.db!==second&&value==='fake-only-value'&&decoded.data.transactions[0].amount===123000&&!LD.state.cacheError;
+    }),true,'closed IndexedDB reconnect preserves encrypted journal and credential key');
     // Real same-origin browser request against a fake upstream; no real API access.
     await page.locator('#nav .nav-link[data-nav="assistant"]').click();
     await page.getByRole('button',{name:/^وضعیت مالی/}).click();
-    assert.match(await page.title(),/^نسخه ۱۹ \| داشبورد زندگی — /);
+    assert.match(await page.title(),/^نسخه ۲۰ \| داشبورد زندگی — /);
     const cloudQuestion=page.getByLabel('سؤال ابری',{exact:true});
     await cloudQuestion.fill('خلاصه را بررسی کن');
     await page.getByRole('button',{name:'پیش‌نمایش اطلاعات ارسالی',exact:true}).click();
@@ -66,7 +79,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v19-urgent-contract-codes-tab-title');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v20-storage-recovery');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -75,7 +88,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     assert.equal(unreachable,true,'server is actually unavailable');
     await page.goto(origin+'/index.html');
     console.log(engine+' offline navigation successful; checking unlock');
-    assert.equal(await page.title(),'نسخه ۱۹ | داشبورد زندگی');
+    assert.equal(await page.title(),'نسخه ۲۰ | داشبورد زندگی');
     await page.getByRole('heading',{name:'ورود',exact:true}).waitFor();
     await page.getByPlaceholder('رمز عبور',{exact:true}).fill('wrong-synthetic-pass');
     await page.getByRole('button',{name:'باز کردن',exact:true}).click();

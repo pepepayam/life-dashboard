@@ -84,6 +84,29 @@ LD.backups=(()=>{
     if(st.scope!==scope || st.session!==session)throw new Error('نشست تغییر کرد');
     return capture(scope,cp.text,session,LD.now(),'manual');
   }
+  // An update may only proceed after a separate, authenticated local backup
+  // has been read back. No network publication is required.
+  async function beforeUpdate() {
+    const st=LD.state,scope=st.scope,session=st.session,generation=st.generation;
+    const rows=await createManual();
+    const rec=rows[0],actual=rec&&await LD.idb.get(rec.key);
+    if(!rec || !actual || rec.text!==actual.text || await digest(actual.text)!==rec.hash || !actual.restoreReady ||
+       !(await inspect(actual.text,session)).complete || st.scope!==scope || st.session!==session || st.generation!==generation)
+      throw new Error('پشتیبان پیش از به‌روزرسانی تأیید نشد؛ صفحه باز می‌ماند.');
+    return true;
+  }
+  // Independent of IndexedDB, even when the database has become unavailable.
+  // A file download never marks the actual journal durable or claims cloud sync.
+  async function emergencyDownload() {
+    const st=LD.state;
+    if(!st.data||!st.session)throw Error('ابتدا داده را باز کنید');
+    const snapshot=LD.clone(st.data),session=st.session,generation=st.generation;
+    const text=await LD.crypto.encrypt(session,snapshot);
+    const verified=await inspect(text,session);
+    if(!LD.equal(verified.data,snapshot))throw Error('بازخوانی فایل پشتیبان یکسان نبود');
+    LD.downloadFile('life-data-'+LD.todayISO()+'.ldb',text,'application/octet-stream');
+    return {complete:verified.complete,current:st.generation===generation&&st.session===session};
+  }
   const ackKey=(scope,target,name)=>ACK+enc(scope)+':'+enc(target)+':'+name;
   async function publish(scope,backend,target) {
     if(!backend?.backupPut || !backend?.backupRead)return {sent:0,failed:0,unsupported:true};
@@ -204,5 +227,5 @@ LD.backups=(()=>{
     }
   }
   const status=()=>({error:lastCaptureError});
-  return {labels,tiers,periods,digest,validName,inspect,capture,afterCheckpoint,createManual,list,publish,publishCurrent,remoteList,remoteRead,cleanupPlan,cleanup,restore,status,copies,tick};
+  return {labels,tiers,periods,digest,validName,inspect,capture,afterCheckpoint,createManual,beforeUpdate,emergencyDownload,list,publish,publishCurrent,remoteList,remoteRead,cleanupPlan,cleanup,restore,status,copies,tick};
 })();
