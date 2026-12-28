@@ -45,8 +45,8 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.evaluate(()=>LD.checkpoint());
     // Real same-origin browser request against a fake upstream; no real API access.
     await page.locator('#nav .nav-link[data-nav="assistant"]').click();
-    assert.match(await page.title(),/^نسخه ۱۹ \| داشبورد زندگی — /);
     await page.getByRole('button',{name:/^وضعیت مالی/}).click();
+    assert.match(await page.title(),/^نسخه ۱۹ \| داشبورد زندگی — /);
     const cloudQuestion=page.getByLabel('سؤال ابری',{exact:true});
     await cloudQuestion.fill('خلاصه را بررسی کن');
     await page.getByRole('button',{name:'پیش‌نمایش اطلاعات ارسالی',exact:true}).click();

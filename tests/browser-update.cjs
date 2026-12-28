@@ -24,10 +24,17 @@ const server=createPreview({assetTransform:(name,bytes)=>{
   await page.goto(origin);
   assert.equal(await page.title(),'نسخه ۱۹ | داشبورد زندگی');
   await page.getByRole('button',{name:/فقط همین دستگاه/}).click();
+  await page.getByRole('heading',{name:'ساخت داشبورد جدید'}).waitFor();
+  // Let the completed gate render focus the password field before filling both inputs.
+  await page.waitForFunction(()=>document.activeElement===document.querySelector('#gate input[placeholder="رمز عبور"]'));
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   await page.getByPlaceholder('رمز عبور',{exact:true}).fill('Synthetic-update-123!');
   await page.getByPlaceholder('تکرار رمز عبور',{exact:true}).fill('Synthetic-update-123!');
+  assert.equal(await page.getByPlaceholder('رمز عبور',{exact:true}).inputValue(),'Synthetic-update-123!');
+  assert.equal(await page.getByPlaceholder('تکرار رمز عبور',{exact:true}).inputValue(),'Synthetic-update-123!');
   await page.getByRole('button',{name:'ساخت',exact:true}).click();
-  await page.locator('.balance-card').waitFor();
+  try{await page.locator('.balance-card').waitFor();}
+  catch(e){throw Error('Synthetic initial setup failed: '+await page.locator('#gate .err').allTextContents()+'; '+e.message);}
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   await page.evaluate(async()=>{LD.db.put('transactions',{type:'expense',amount:654321,date:LD.todayISO(),note:'synthetic update'});await LD.checkpoint();await LD.save(true);});
   const other=await context.newPage(); await other.goto(origin);
