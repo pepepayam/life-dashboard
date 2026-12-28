@@ -218,3 +218,21 @@ test('verified accounting report is the default coldstore page; internal ledger 
   assert.match(main.querySelector('details.audit-panel').textContent,/دفتر داخلی داشبورد/);
   assert.equal(JSON.stringify(d),before);
 });
+
+test('review card mounts actionable accounting-code rows and saves box correction through real form',async()=>{
+  const {LD,Node,load,document}=fixture(),d=LD.state.data;
+  load('coldstore');load('coldstore-ui');
+  d.settings.csAccountingSnapshot={year:1405,stockDate:'2026-12-26',receiptDate:'2026-12-26',rows:[{code:'42',parts:['1'],name:'باغدار تستی',product:'سیب',initial:100,released:60,remaining:40,fee:1000,paid:0,balance:1000,receipts:[]}],pending:[]};
+  const before=JSON.stringify(d.settings.csAccountingSnapshot),out=new Node('div');
+  LD.pages['coldstore-review'].render(out);
+  const row=out.querySelectorAll('tr').find(x=>x.textContent.includes('باغدار تستی'));
+  assert.ok(row,'review code row must exist in mounted card body');
+  const btn=row.querySelectorAll('button').find(b=>b.textContent==='اصلاح تعداد جعبه');assert.ok(btn);await btn.click();
+  const modal=document.body.querySelector('.modal');assert.ok(modal);
+  for(const [k,v] of [['boxIn','۱۰'],['boxOut','۶'],['note','رسید تستی']]){
+    const input=modal.querySelectorAll('.field').find(x=>x.dataset.k===k)._input;input.value=v;await input.fire('input');
+  }
+  await modal.querySelectorAll('button').find(b=>b.textContent==='ذخیره').click();
+  assert.equal(LD.coldstore.accounts(1405).rows[0].boxLeft,4);
+  assert.equal(JSON.stringify(d.settings.csAccountingSnapshot),before);
+});
