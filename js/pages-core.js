@@ -74,12 +74,14 @@ LD.pages = LD.router.pages;
   };
 
   // Visible on the main dashboard and the coldstore page; no notification permission needed.
+  LD.openCollectionFeeReview=g=>ui.form({title:'تطبیق مبلغ کامل حق‌الحفاظ',fields:[{k:'amount',label:'کل مبلغ واقعی قرارداد (تومان)',type:'money',required:true}],
+      value:{amount:g.manualFee??''},extra:()=>h('p.small.muted','این مبلغ باید از قرارداد یا صورت‌حساب واقعی تأیید شود. فقط برای هشدار استفاده می‌شود و درآمد یا کرایه حسابداری ثبت نمی‌کند.'),
+      onSave:v=>{const e=F.setCollectionFee(g.key,g.fingerprint,v.amount);if(e){LD.toast(e,'warn');return false;}LD.toast('مبلغ تطبیق داده شد');LD.router.refresh();}});
+
   LD.coldstoreCollectionPanel = () => {
     const groups=F.coldstoreCollection(), due=groups.filter(g=>g.alert), unknown=groups.filter(g=>g.weightUnknown);
     const cat=LD.db.list('categories').find(c=>c.unitId==='coldstore'&&c.type==='income'&&LD.normalize(c.name)==='کرایه نگهداری');
-    const verify=g=>ui.form({title:'تطبیق مبلغ کامل حق‌الحفاظ',fields:[{k:'amount',label:'کل مبلغ واقعی قرارداد (تومان)',type:'money',required:true}],
-      value:{amount:g.manualFee??''},extra:()=>h('p.small.muted','این مبلغ باید از قرارداد یا صورت‌حساب واقعی تأیید شود. فقط برای هشدار استفاده می‌شود و درآمد یا کرایه حسابداری ثبت نمی‌کند.'),
-      onSave:v=>{const e=F.setCollectionFee(g.key,g.fingerprint,v.amount);if(e){LD.toast(e,'warn');return false;}LD.toast('مبلغ تطبیق داده شد');LD.router.refresh();}});
+    const verify=LD.openCollectionFeeReview;
     const label=g=>[F.personName(g.personId),g.code?'قرارداد '+LD.faNum(g.code):g.lots[0].product||'محموله',LD.faNum(g.year)+'–'+LD.faNum(g.year+1)].join(' · ');
     return h('section.collection-alerts.card',{'aria-label':'هشدار حق‌الحفاظ سردخانه'},
       h('div.card-head',h('h3','هشدار حق‌الحفاظ سردخانه'),ui.badge(LD.faNum(due.length)+' مورد',due.length?'bad':'good')),

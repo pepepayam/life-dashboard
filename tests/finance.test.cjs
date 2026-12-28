@@ -511,3 +511,57 @@ test('warehouse: full physical exit of rated lot preserves financial closure; ex
   d.csLots[0].warehouseStock={...w,outDate:null,kgLeft:15,boxLeft:1};
   assert.equal(F.coldstoreCollection().find(g=>g.code==='779').alert,false);
 });
+
+test('review center groups multiple reasons, retains until resolved and never changes accounting when acknowledged',()=>{
+  const {LD,F,d,lot,changes}=fixture(), imp=LD.coldstoreImport;
+  const rep=imp.reconcileReports([imp.parseReport(warehouseXML('cardex')),imp.parseReport(warehouseXML('documents'))]);
+  d.people=[{id:'p',name:'مشتری & آزمایشی',role:'customer'}];
+  d.csLots=[lot({code:'778',partition:'1',product:'انگور',importKey:'778/1',rate:123})];
+  imp.applyReport(rep,false);
+  const before=plain(d), count=changes.length;
+  let items=F.coldstoreReviewItems(), i=items.find(x=>x.code==='778');
+  assert.equal(items.filter(x=>x.code==='778').length,1);
+  assert.ok(i.reasons.some(r=>r.type==='fee'));const r=i.reasons.find(r=>r.type==='warehouse');
+  assert.ok(r);assert.deepEqual(plain(d),before);assert.equal(changes.length,count);
+  assert.ok(F.acknowledgeWarehouseDiscrepancy(r.lotId,'stale'));
+  assert.equal(F.acknowledgeWarehouseDiscrepancy(r.lotId,r.fingerprint),null);
+  assert.equal(d.transactions.length,0);assert.equal(d.csLots[0].weightKg,before.csLots[0].weightKg);
+  i=F.coldstoreReviewItems().find(x=>x.code==='778');assert.ok(i.reasons.some(x=>x.type==='fee'));assert.ok(!i.reasons.some(x=>x.type==='warehouse'));
+  const g=F.coldstoreCollection().find(x=>x.code==='778');assert.equal(F.setCollectionFee(g.key,g.fingerprint,1000),null);
+  assert.equal(F.coldstoreReviewItems().some(x=>x.code==='778'),false);
+  assert.ok(F.coldstoreCollection().find(x=>x.code==='778').alert,'collection alert remains until full payment');
+  d.csLots[0].warehouseStock={...d.csLots[0].warehouseStock,kgLeft:19};
+  i=F.coldstoreReviewItems().find(x=>x.code==='778');assert.ok(i.reasons.some(x=>x.type==='warehouse'));
+});
+test('review center: verified omission marks only in-scope active rows and reappearance clears flag',()=>{
+  const {LD,F,d,lot}=fixture(), imp=LD.coldstoreImport;
+  const rep=imp.reconcileReports([imp.parseReport(warehouseXML('cardex')),imp.parseReport(warehouseXML('documents'))]);
+  d.people=[{id:'p',name:'مشتری & آزمایشی',role:'customer'}];
+  d.csLots=[lot({id:'missing',code:'778',partition:'1',product:'انگور',importKey:'778/1'}),lot({id:'old',code:'old',partition:'1',product:'انگور',importKey:'old/1',inDate:'2025-11-01'})];
+  const subset={...rep,rows:rep.rows.filter(r=>r.partition!=='1')};
+  const before=plain(d);
+  assert.equal(imp.applyReport(subset,true).reviewMissing,1);assert.deepEqual(plain(d),before);
+  imp.applyReport(subset,false);
+  assert.ok(d.csLots.find(x=>x.id==='missing').warehouseMissing);
+  assert.equal(d.csLots.find(x=>x.id==='old').warehouseMissing,undefined);
+  assert.equal(d.csLots.find(x=>x.id==='missing').outDate,undefined);
+  assert.ok(F.coldstoreReviewItems().find(x=>x.code==='778').reasons.some(x=>x.type==='missing'));
+  imp.applyReport(rep,false);
+  assert.equal(d.csLots.find(x=>x.id==='missing').warehouseMissing,null);
+  assert.ok(!F.coldstoreReviewItems().find(x=>x.code==='778').reasons.some(x=>x.type==='missing'));
+});
+test('review center finds incomplete contracts even without group, includes failed import and unallocated rent, excludes pure debt',()=>{
+  const {F,d,lot,tx}=fixture();
+  d.people=[{id:'p',name:'آزمایشی'}];
+  d.csLots=[lot({id:'incomplete',personId:'unknown',inDate:'bad',weightKg:0}),lot({id:'ok',code:'OK',product:'سیب'}),lot({id:'pay',code:'PAY',product:'سیب'})];
+  d.settings.csWarehouseImportIssue={date:'2026-12-01',message:'گزارش نامعتبر'};
+  const categoryId=d.categories.find(c=>c.unitId==='coldstore'&&c.name==='کرایه نگهداری').id;
+  const pay=tx({personId:'p',unitId:'coldstore',categoryId,amount:100});
+  let items=F.coldstoreReviewItems();
+  assert.equal(items.length,2);assert.ok(items.some(x=>x.key==='import-issue'));
+  assert.ok(items.find(x=>x.key==='lot:incomplete').reasons.some(x=>x.type==='date'));
+  assert.ok(items.find(x=>x.key==='lot:incomplete').reasons.some(x=>x.type==='customer'));
+  d.transactions=[pay];
+  items=F.coldstoreReviewItems();assert.ok(items.find(x=>x.code==='PAY').reasons.some(x=>x.type==='payment'));
+  assert.ok(items.find(x=>x.code==='OK').reasons.some(x=>x.type==='payment'));
+});

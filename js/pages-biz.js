@@ -303,7 +303,7 @@
     return {...card,kind:'reconciled',rows:card.rows.map(r=>({...r,room:byKey.get(r.contract+'/'+r.partition)?.room})),verified:true};
   }
   function applyReport(rep, dry) {
-    const st = { people: 0, add: 0, upd: 0, out: 0, separate: 0, differences: [], unmatched: 0 }, made = new Map(), entries = [], seen = new Set(), matchedIds=new Set();
+    const st = { people: 0, add: 0, upd: 0, out: 0, separate: 0, differences: [], unmatched: 0, reviewMissing: 0 }, made = new Map(), entries = [], seen = new Set(), matchedIds=new Set();
     const key = r => r.contract + '/' + r.partition;
     if (!F.validDate(rep.date) || rep.date > LD.todayISO()) throw new Error('تاریخ گزارش نامعتبر است');
     const all = LD.db.list('csLots'), existing = all.filter(l => l.importKey);
@@ -324,6 +324,8 @@
       const ex = matches[0], left = r.boxLeft > 0 || r.kgLeft > 0;
       if (ex) {
         matchedIds.add(ex.id);
+        if(rep.verified&&ex.warehouseMissing?.date>rep.date)throw new Error('تاریخ گزارش قدیمی‌تر از مغایرت قبلی است: '+k);
+        if(rep.verified&&ex.warehouseMissing)entries.push(['csLots',{id:ex.id,warehouseMissing:null}]);
         if (LD.normalize(F.personName(ex.personId)) !== r.name || (ex.warehouseStock?.date || ex.reportDate || ex.inDate) > rep.date || ((ex.stockOnly?ex.outDate:ex.warehouseStock?.outDate) && left) || (ex.importSeason??F.seasonBounds(ex.reportDate||ex.inDate)?.year)!==season) throw new Error('قرارداد تکراری/قدیمی یا فصل دیگر؛ تطبیق دستی: ' + k);
         if (!ex.stockOnly) {
           if(JSON.parse(F.coldstoreContractKey(ex)||'[]')[1]!==season)throw new Error('فصل قرارداد مالی نیازمند تطبیق دستی است: '+k);
@@ -372,7 +374,17 @@
       entries.push(['csLots',{ personId:pid, code:r.contract, partition:r.partition, cartons:left?r.boxLeft:r.boxIn, weightKg:left?r.kgLeft:r.kgIn, inCartons:r.boxIn, inKg:r.kgIn, outDate:left?undefined:r.lastOut||rep.date, importKey:k, reportDate:rep.date, stockOnly:true, product:r.product||'سیب', inDate:r.inDate||rep.date, room:r.room, importSeason:r.season, importMovements:r.movements?.map(({id,type,date,box,kg})=>({id,type,date,box,kg})), reportVerified:!!rep.verified, basis:'kg', billing:'monthly', rate:0, note:r.movements?'موجودی و گردش مدارک انبار؛ کرایه و دریافت‌ها نیازمند تطبیق':'صرفاً موجودی گزارش؛ تاریخ ورود واقعی و کرایه نامشخص' }]);
     }
     // Missing rows are not proof of exit. No mutations until every row has passed.
-    st.unmatched=all.filter(l=>!matchedIds.has(l.id)&&F.physicalLot(l).inDate<=rep.date&&!F.physicalLot(l).outDate).length;
+    const absent=all.filter(l=>!matchedIds.has(l.id)&&F.physicalLot(l).inDate<=rep.date&&!F.physicalLot(l).outDate);
+    st.unmatched=absent.length;
+    if(rep.verified){
+      const season=F.seasonBounds(rep.date).year;
+      for(const l of absent){
+        if((l.warehouseStock?.season??l.importSeason??F.seasonBounds(l.inDate)?.year)!==season)continue;
+        if((l.warehouseStock?.date||l.reportDate||l.inDate)>rep.date||l.warehouseMissing?.date>rep.date)continue;
+        st.reviewMissing++;
+        if(l.warehouseMissing?.date!==rep.date||l.warehouseMissing?.season!==season)entries.push(['csLots',{id:l.id,warehouseMissing:{date:rep.date,season}}]);
+      }
+    }
     if (!dry) LD.db.putMany(entries);
     return st;
   }
@@ -381,19 +393,63 @@
     const i = h('input', { type: 'file', accept: '.xml,.xls', multiple:true, style: { display: 'none' } });
     i.addEventListener('change', async () => {
       const files = [...i.files]; i.remove(); if (!files.length) return;
+      const failed=e=>{
+        const message=String(e?.message||'ورود گزارش ناموفق بود').slice(0,400);
+        try{LD.db.setSettings({csWarehouseImportIssue:{date:LD.todayISO(),message}});}catch(_){}
+        LD.refreshReviewBadge?.();if(LD.router.current==='coldstore-review')LD.router.refresh();LD.toast(message,'warn');
+      };
       let rep;
-      try { if(files.length>2)throw new Error('حداکثر دو گزارش انبار را انتخاب کنید'); rep = reconcileReports(await Promise.all(files.map(async file=>parseReport(await file.text())))); } catch (e) { LD.toast(e.message, 'warn'); return; }
-      let s; try { s = applyReport(rep, true); } catch (e) { LD.toast(e.message, 'warn'); return; }
+      try { if(files.length>2)throw new Error('حداکثر دو گزارش انبار را انتخاب کنید'); rep = reconcileReports(await Promise.all(files.map(async file=>parseReport(await file.text())))); } catch (e) { failed(e); return; }
+      let s; try { s = applyReport(rep, true); } catch (e) { failed(e); return; }
       const msg = (rep.verified?'دو گزارش با هم تطبیق داده شدند.\n':rep.kind==='documents'?'اطمینان یابید گزارش شامل تمام مدارک فصل است.\n':'') + (rep.documents?LD.faNum(rep.documents.size)+' مدرک و '+LD.faNum(new Set(rep.rows.map(r=>r.contract)).size)+' قرارداد؛ فقط موجودی، نه سند مالی.\n':'') + `گزارش ${J.fmt(rep.date)} — ${LD.faNum(rep.rows.length)} ردیف، ${LD.fmt(LD.sum(rep.rows, (r) => r.kgLeft) / 1000, 1)} تن موجودی:\n`
         + `${LD.faNum(s.people)} مشتری جدید، ${LD.faNum(s.add)} محموله صرفاً آماری جدید، ${LD.faNum(s.upd)} به‌روزرسانی، ${LD.faNum(s.out)} خروج کامل.
 `+
         (s.separate?LD.faNum(s.separate)+' محموله کرایه‌دار: فقط موجودی فیزیکی تغییر می‌کند؛ اطلاعات مالی و پرداخت‌ها بدون تغییر. '+LD.faNum(s.differences.length)+' مغایرت با سوابق مالی.\n'+s.differences.map(d=>d.key+': '+LD.fmt(d.oldKg,3)+' ← '+LD.fmt(d.newKg,3)+' کیلوگرم').join('\n')+'\n':'')+
-        (s.unmatched?LD.faNum(s.unmatched)+' محموله فعال قبلی در این گزارش نیست و بدون تغییر باقی می‌ماند.\n':'')+'وارد شود؟';
+        (s.unmatched?LD.faNum(s.unmatched)+' محموله فعال قبلی در این گزارش نیست و بدون تغییر باقی می‌ماند.\n':'')+(s.reviewMissing?LD.faNum(s.reviewMissing)+' محموله همین فصل برای رسیدگی ثبت می‌شود.\n':'')+'وارد شود؟';
       if (!(await ui.confirm(msg, 'ورود آمار', false))) return;
-      try { if(JSON.stringify(applyReport(rep,true))!==JSON.stringify(s))throw new Error('اطلاعات از زمان پیش‌نمایش تغییر کرده است؛ گزارش را دوباره وارد کنید'); applyReport(rep, false); } catch (e) { LD.toast(e.message, 'warn'); return; }
+      try { if(JSON.stringify(applyReport(rep,true))!==JSON.stringify(s))throw new Error('اطلاعات از زمان پیش‌نمایش تغییر کرده است؛ گزارش را دوباره وارد کنید'); applyReport(rep, false); if(rep.verified&&LD.state.data.settings.csWarehouseImportIssue)LD.db.setSettings({csWarehouseImportIssue:null}); } catch (e) { failed(e); return; }
       LD.toast('آمار سردخانه وارد شد'); LD.router.refresh();
     });
     document.body.append(i); i.click();
+  };
+
+  LD.pages['coldstore-review']={
+    title:'نیازمند رسیدگی',
+    render(el){
+      const items=F.coldstoreReviewItems(), search=h('input.search',{type:'search',placeholder:'نام مشتری، قرارداد یا نوع مغایرت…','aria-label':'جستجوی موارد رسیدگی'});
+      const list=h('div.review-list');
+      const label=i=>i.key==='import-issue'?'آخرین ورود ناموفق گزارش انبار':[
+        LD.db.get('people',i.personId)?.name||'مشتری نامشخص',i.code?'قرارداد '+LD.faNum(i.code):'بدون شماره قرارداد',i.year?LD.faNum(i.year):''
+      ].filter(Boolean).join(' · ');
+      const ack=async r=>{
+        if(!(await ui.confirm('مغایرت فیزیکی و مالی را بررسی کرده‌اید؟ این تأیید فقط اعلان را می‌بندد و هیچ مبلغ یا موجودی را تغییر نمی‌دهد.','تأیید رسیدگی',false)))return;
+        const error=F.acknowledgeWarehouseDiscrepancy(r.lotId,r.fingerprint);
+        if(error)LD.toast(error,'warn');else LD.toast('رسیدگی ثبت شد');
+        LD.router.refresh();
+      };
+      const draw=()=>{
+        const q=LD.normalize(search.value||'');
+        const shown=items.filter(i=>!q||LD.normalize([label(i),...i.reasons.map(r=>r.label)].join(' ')).includes(q));
+        list.replaceChildren(...(shown.length?shown.map(i=>h('article.review-item',
+          h('div.review-heading',h('h3',label(i)),ui.badge(LD.faNum(i.reasons.length)+' مورد','warn')),
+          h('ul.review-reasons',i.reasons.map(r=>h('li',
+            h('div',r.label),
+            r.type==='warehouse'?h('div.small.muted','مبنای مالی '+LD.fmt(r.kg,3)+' کیلوگرم / '+LD.fmt(r.boxes)+' جعبه؛ موجودی فیزیکی '+LD.fmt(r.physicalKg,3)+' کیلوگرم / '+LD.fmt(r.physicalBoxes)+' جعبه'):null,
+            r.type==='warehouse'?h('div.small.muted','تاریخ مالی: '+(r.financialIn?J.fmt(r.financialIn):'نامشخص')+' / '+(r.financialOut?J.fmt(r.financialOut):'بدون خروج کامل')+'؛ گزارش انبار: '+(r.physicalIn?J.fmt(r.physicalIn):'نامشخص')+' / '+(r.physicalOut?J.fmt(r.physicalOut):'بدون خروج کامل')):null,
+            r.type==='warehouse'?h('button.btn.sm',{onclick:()=>ack(r)},'تأیید رسیدگی'):null,
+            r.lotId?h('button.btn.sm',{onclick:()=>{const l=LD.db.get('csLots',r.lotId);if(l)openLot(l);}},'مشاهده محموله'):null))),
+          h('div.btn-row',
+            i.personId&&LD.db.get('people',i.personId)?h('button.btn.sm',{onclick:()=>LD.pages.coldstore.statement(i.personId)},'صورت‌حساب مشتری'):null,
+            i.group?.needsFee&&i.group.manualFee===null&&!i.group.weightUnknown?h('button.btn.sm.primary',{onclick:()=>LD.openCollectionFeeReview(i.group)},'تطبیق مبلغ کامل'):null,
+            i.reasons.some(r=>r.type==='payment')?h('button.btn.sm',{onclick:()=>LD.router.go('transactions')},'بررسی دریافت‌ها'):null,
+            i.reasons.some(r=>['import','missing'].includes(r.type))?h('button.btn.sm',{onclick:importReport},'ورود گزارش اصلاح‌شده'):null)
+        )):[h('div.empty',q?'موردی مطابق جستجو نیست.':'هیچ مورد رسیدگی‌نشده‌ای وجود ندارد.')]));
+      };
+      search.addEventListener('input',draw);
+      el.append(h('div.review-summary',h('div',h('h2',LD.faNum(items.length)+' مورد باز'),h('p.small.muted','قراردادهای ناقص و مغایرت‌های انبار و مالی؛ جدا از هشدار وصول حق‌الحفاظ.')),h('button.btn',{onclick:()=>LD.router.go('coldstore')},'بازگشت به سردخانه')),
+        h('div.toolbar',search),list);
+      draw();
+    }
   };
 
   const roomSettings = () => ui.form({

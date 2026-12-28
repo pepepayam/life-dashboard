@@ -345,6 +345,7 @@ LD.ui = (() => {
     refresh() { this.render(true); },
     render(preserveScroll=false) {
       if (!LD.state.data) return;
+      LD.refreshReviewBadge?.();
       const [name, ...rest] = (location.hash.replace(/^#\/?/, '') || 'dashboard').split('/');
       const page = this.pages[name] || this.pages.dashboard;
       this.current = this.pages[name] ? name : 'dashboard';

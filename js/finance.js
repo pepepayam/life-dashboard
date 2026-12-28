@@ -379,6 +379,60 @@ LD.fin = {
     LD.db.putMany(ordered.map((l,i)=>['csLots',{id:l.id,collectionFee:i===0?{key,fingerprint,amount:Number(amount)}:null}]));
     return null;
   },
+  warehouseDiscrepancy(l) {
+    const w=l.warehouseStock;
+    if(!w)return null;
+    const kg=l.outDate?0:Number(l.weightKg||0), boxes=l.outDate?0:Number(l.cartons||0);
+    if(kg===w.kgLeft&&boxes===w.boxLeft&&l.inDate===w.inDate&&(l.outDate||null)===(w.outDate||null))return null;
+    const fingerprint=JSON.stringify([l.id,l.weightKg,l.cartons,l.inDate,l.outDate||null,w.kgLeft,w.boxLeft,w.inDate,w.outDate||null,w.movements]);
+    return {kg,boxes,physicalKg:w.kgLeft,physicalBoxes:w.boxLeft,financialIn:l.inDate,financialOut:l.outDate,physicalIn:w.inDate,physicalOut:w.outDate,fingerprint,reviewed:l.warehouseReviewAck===fingerprint};
+  },
+  // Read-only queue. Count a contract once even when several reasons or partitions need attention.
+  coldstoreReviewItems(asOf=LD.todayISO()) {
+    const items=new Map(), groups=this.coldstoreCollection(asOf), groupByLot=new Map();
+    const get=(key,info)=>{
+      if(!items.has(key))items.set(key,{key,...info,reasons:[]});
+      return items.get(key);
+    };
+    for(const g of groups){
+      for(const l of g.lots)groupByLot.set(l.id,g);
+      const info={personId:g.personId,code:g.code,year:g.year,lotIds:g.lots.map(l=>l.id),group:g};
+      const reasons=[];
+      if(g.weightUnknown)reasons.push({type:'weight',label:'وزن اولیه یا مانده نامعتبر یا نامشخص است'});
+      if(g.needsFee&&g.manualFee===null)reasons.push({type:'fee',label:'مبلغ کامل حق‌الحفاظ نیازمند تطبیق است'});
+      if(g.legacy)reasons.push({type:'legacy',label:'گروه‌بندی سوابق قدیمی بدون شماره قرارداد نیازمند بررسی است'});
+      if(g.unallocated&&g.balance!==0)reasons.push({type:'payment',label:'دریافت حق‌الحفاظ بدون تخصیص به قرارداد وجود دارد'});
+      if(reasons.length)get(g.key,info).reasons.push(...reasons);
+    }
+    for(const l of LD.db.list('csLots')){
+      const g=groupByLot.get(l.id);
+      const dateOK=this.validDate(l.inDate);
+      if(dateOK&&l.inDate>asOf)continue;
+      const info=g?{personId:g.personId,code:g.code,year:g.year,lotIds:g.lots.map(x=>x.id),group:g}:{personId:l.personId,code:l.code||'',lotIds:[l.id]};
+      const key=g?.key||'lot:'+l.id, reasons=[];
+      const part=l.partition?' — پارتیشن '+LD.faNum(l.partition):'';
+      if(!l.personId||!LD.db.get('people',l.personId))reasons.push({type:'customer',label:'مشتری قرارداد نامشخص است'+part,lotId:l.id});
+      if(!dateOK||(l.outDate&&(!this.validDate(l.outDate)||l.outDate<l.inDate)))reasons.push({type:'date',label:'تاریخ ورود یا خروج ناقص یا نامعتبر است'+part,lotId:l.id});
+      if(!LD.normalize(l.product))reasons.push({type:'details',label:'محصول قرارداد مشخص نشده است'+part,lotId:l.id});
+      if(l.importKey&&(!LD.normalize(l.code)||!LD.normalize(l.partition)))reasons.push({type:'details',label:'شماره قرارداد یا پارتیشن وارداتی ناقص است'+part,lotId:l.id});
+      if(!l.stockOnly&&!['kg','carton','fixed'].includes(l.basis))reasons.push({type:'details',label:'مبنای کرایه نامشخص یا نامعتبر است'+part,lotId:l.id});
+      if(!g&&(!this.positive(l.inKg??l.weightKg)))reasons.push({type:'weight',label:'وزن قرارداد نامشخص یا نامعتبر است'+part,lotId:l.id});
+      const discrepancy=this.warehouseDiscrepancy(l);
+      if(discrepancy&&!discrepancy.reviewed)reasons.push({type:'warehouse',label:'مغایرت موجودی فیزیکی و مبنای مالی'+part,lotId:l.id,...discrepancy});
+      if(l.warehouseMissing?.date&&l.warehouseMissing.date<=asOf)reasons.push({type:'missing',label:'محموله در گزارش کامل '+LD.J.fmt(l.warehouseMissing.date)+' وجود ندارد؛ موجودی قبلی محفوظ است'+part,lotId:l.id});
+      if(reasons.length)get(key,info).reasons.push(...reasons);
+    }
+    const issue=LD.state.data.settings.csWarehouseImportIssue;
+    if(issue?.message)items.set('import-issue',{key:'import-issue',lotIds:[],reasons:[{type:'import',label:issue.message}],date:issue.date});
+    const priorities={import:0,customer:1,date:1,weight:1,details:1,missing:2,warehouse:2,payment:3,legacy:3,fee:4};
+    return [...items.values()].sort((a,b)=>Math.min(...a.reasons.map(x=>priorities[x.type]))-Math.min(...b.reasons.map(x=>priorities[x.type]))||String(a.code||'').localeCompare(String(b.code||''),'fa',{numeric:true}));
+  },
+  acknowledgeWarehouseDiscrepancy(id,fingerprint) {
+    const l=LD.db.get('csLots',id), d=l&&this.warehouseDiscrepancy(l);
+    if(!d||d.reviewed||d.fingerprint!==fingerprint)return 'مغایرت تغییر کرده است؛ دوباره بررسی کنید';
+    LD.db.put('csLots',{id,warehouseReviewAck:fingerprint});
+    return null;
+  },
   customerStatement(personId) {
     const lots = LD.state.data.csLots.filter((l) => l.personId === personId);
     const fees = LD.sum(lots, (l) => this.lotFee(l).fee);

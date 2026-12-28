@@ -220,6 +220,20 @@ LD.app = (() => {
       else if(!e.shiftKey&&document.activeElement===links.at(-1)){e.preventDefault();links[0].focus();}
     }
   });
+  LD.refreshReviewBadge=()=>{
+    const button=document.getElementById('review-notification'), badge=document.getElementById('review-notification-count');
+    if(!button||!badge||!LD.state.data)return;
+    try{
+      const count=LD.fin.coldstoreReviewItems().length;
+      badge.textContent=LD.faNum(count);badge.hidden=count===0;
+      button.classList.toggle('has-review',count>0);
+      const title='نیازمند رسیدگی — '+LD.faNum(count)+' مورد';
+      button.setAttribute('aria-label',title);button.title=title;
+    }catch(e){
+      badge.textContent='؟';badge.hidden=false;button.classList.add('has-review');
+      button.setAttribute('aria-label','نیازمند رسیدگی — خطا در شمارش');
+    }
+  };
   function shell() {
     const nav = document.getElementById('nav');
     nav.innerHTML = '';
@@ -234,6 +248,7 @@ LD.app = (() => {
     top.append(h('button.icon-btn.menu-btn', {'data-menu-toggle':'true','aria-controls':'nav','aria-expanded':'false','aria-label':'منو',onclick:openMenu},ui.icon('menu')),
       h('h1#page-title',''), trial()?h('span.badge.warn','آزمایشی'):null,h('span.spacer'),
       h('button.save-indicator',{title:'وضعیت ذخیره و همگام‌سازی؛ باز کردن تنظیمات',onclick:()=>LD.router.go('settings')},h('span#save-status',{'data-s':'pending',role:'status','aria-live':'polite'},'در حال بررسی…')),
+      h('button.icon-btn.review-notification',{id:'review-notification',title:'نیازمند رسیدگی','aria-label':'نیازمند رسیدگی',onclick:()=>LD.router.go('coldstore-review')},ui.icon('bell'),h('span.review-label','رسیدگی'),h('span.review-count',{id:'review-notification-count','aria-hidden':'true',hidden:true},'۰')),
       h('button.icon-btn.top-search',{title:'جستجوی اطلاعات','aria-label':'جستجوی اطلاعات',onclick:()=>LD.router.go('search')},ui.icon('search')),
       h('button.icon-btn.top-voice',{title:'ثبت صوتی','aria-label':'ثبت صوتی',onclick:()=>LD.voice.quickVoice()},ui.icon('mic')),
       sync,h('button.icon-btn',{title:'قفل','aria-label':'قفل',onclick:lock},ui.icon('lock')));
@@ -246,6 +261,7 @@ LD.app = (() => {
       h('button',{'data-menu-toggle':'true','aria-controls':'nav','aria-expanded':'false',onclick:openMenu},ui.icon('menu'),h('span','بیشتر')));
     document.getElementById('scrim').onclick=()=>closeMenu();
     closeMenu(false);
+    LD.refreshReviewBadge();
   }
 
   function quickAdd() {

@@ -94,7 +94,7 @@ test('transaction pagination makes more than 500 existing records accessible',as
 });
 test('asset paths and PWA RTL and offline cache preserved, responsive overrides screen-only',()=>{
   const html=source('index.html'),css=source('styles.css'),sw=source('sw.js'),manifest=JSON.parse(source('manifest.webmanifest'));
-  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v14-warehouse-reconciliation/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
+  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v15-coldstore-review/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
 });
 test('dashboard and built-in report routes render using production UI with synthetic data',()=>{
   const {LD,Node}=fixture();
@@ -139,4 +139,19 @@ test('mobile chart count and coldstore weight display correct units instead of t
   assert.doesNotMatch(count.querySelector('.mobile-bars').textContent,/تومان/);
   const weight=new Node('div');LD.chart.hbars(weight,{items:[{label:'سیب',value:1234.125}],format:n=>LD.fmt(n,3)+' کیلوگرم',unit:'کیلوگرم'});
   assert.match(weight.textContent,/۱,۲۳۴\.۱۲۵ کیلوگرم/);assert.doesNotMatch(weight.textContent,/تومان/);
+});
+
+test('review page renders grouped actionable items and search without touching data',async()=>{
+  const {LD,Node}=fixture(),d=LD.state.data;
+  d.people=[{id:'p',name:'مشتری تستی'}];
+  d.csLots=[{id:'l',personId:'p',code:'42',partition:'1',product:'سیب',inDate:'2026-10-01',stockOnly:true,inKg:100,weightKg:20,cartons:2}];
+  d.settings.csWarehouseImportIssue={date:'2026-12-01',message:'گزارش نامعتبر'};
+  const before=JSON.stringify(d),out=new Node('div');
+  LD.pages['coldstore-review'].render(out);
+  assert.equal(out.querySelectorAll('.review-item').length,2);
+  assert.match(out.textContent,/تطبیق مبلغ کامل/);
+  assert.match(out.textContent,/ورود گزارش اصلاح‌شده/);
+  const input=out.querySelector('input.search');input.value='مشتری تستی';await input.fire('input');
+  assert.equal(out.querySelectorAll('.review-item').length,1);
+  assert.match(out.textContent,/مشتری تستی/);assert.equal(JSON.stringify(d),before);
 });

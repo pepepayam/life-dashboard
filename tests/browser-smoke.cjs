@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v14-warehouse-reconciliation');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v15-coldstore-review');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -293,6 +293,48 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.getByRole('button',{name:'مشاهده / ویرایش اطلاعات مالی'}).click();
     await page.locator('.modal-back').waitFor();
     await page.getByRole('button',{name:'انصراف',exact:true}).click();
+    // The global review bell works offline on mobile and counts contracts, not reasons.
+    const bell=page.locator('#review-notification');
+    await bell.waitFor();
+    const reviewCount=await page.evaluate(()=>LD.fin.coldstoreReviewItems().length);
+    assert.ok(reviewCount>0);
+    assert.equal(await bell.locator('.review-count').textContent(),await page.evaluate(()=>LD.faNum(LD.fin.coldstoreReviewItems().length)));
+    await bell.click();
+    await page.getByRole('heading',{name:'نیازمند رسیدگی',exact:true}).waitFor();
+    const item=page.locator('.review-item').filter({hasText:'مشتری وارداتی ساختگی'});
+    await item.waitFor();
+    await item.getByRole('button',{name:'تأیید رسیدگی',exact:true}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'تأیید رسیدگی',exact:true}).click();
+    await expectReviewNoMismatch();
+    async function expectReviewNoMismatch(){
+      await page.waitForFunction(()=>!LD.fin.coldstoreReviewItems().find(x=>x.code==='1234').reasons.some(r=>r.type==='warehouse'));
+      assert.equal(await item.getByRole('button',{name:'تأیید رسیدگی',exact:true}).count(),0);
+    }
+    await item.getByRole('button',{name:'تطبیق مبلغ کامل',exact:true}).click();
+    await page.locator('[data-k="amount"] input').fill('1000');
+    await page.getByRole('button',{name:'ذخیره',exact:true}).click();
+    await item.waitFor({state:'detached'});
+    assert.equal(await page.evaluate(()=>LD.fin.coldstoreCollection().find(g=>g.code==='1234').alert),true);
+    assert.equal(await page.evaluate(()=>LD.db.list('csLots').find(l=>l.code==='1234').weightKg),100);
+    await page.getByRole('button',{name:'بازگشت به سردخانه',exact:true}).click();
+    const badChooser=page.waitForEvent('filechooser');
+    await page.getByRole('button',{name:/ورود آمار نرم‌افزار سردخانه/}).click();
+    await (await badChooser).setFiles({name:'invalid.xls',mimeType:'application/xml',buffer:Buffer.from('<bad/>')});
+    await page.waitForFunction(()=>!!LD.state.data.settings.csWarehouseImportIssue);
+    await bell.click();
+    await page.getByText('آخرین ورود ناموفق گزارش انبار',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'بازگشت به سردخانه',exact:true}).click();
+    await upload();
+    assert.equal(await page.evaluate(()=>LD.state.data.settings.csWarehouseImportIssue),null);
+    await bell.click();
+    await page.getByRole('heading',{name:'نیازمند رسیدگی',exact:true}).waitFor();
+    assert.equal(await page.getByText('آخرین ورود ناموفق گزارش انبار',{exact:true}).count(),0);
+    for(const width of [320,390,1280]){
+      await page.setViewportSize({width,height:844});
+      assert.equal(await bell.isVisible(),true);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'review page horizontal overflow at '+width);
+    }
+    console.log(engine+' review notification, resolution, search route and failed import validated offline');
     console.log(engine+' rated contract physical reconciliation and financial preservation validated offline');
     console.log(engine+' dual warehouse import, preview, dedupe and 60% alert validated offline');
     assert.equal(errors.length,0,errors.join('\n'));

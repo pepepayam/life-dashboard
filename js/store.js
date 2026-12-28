@@ -104,6 +104,7 @@ LD.changed = () => {
   // checkpoint starts immediately, independent of the network debounce.
   LD.requestCheckpoint();
   LD.scheduleSave();
+  LD.refreshReviewBadge?.();
 };
 LD.scheduleSave = LD.debounce(() => LD.save(), 1500);
 LD.touch = () => { LD.state.dirty = true; LD.state.generation++; };
