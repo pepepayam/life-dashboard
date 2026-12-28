@@ -89,3 +89,40 @@ test('code profile is owner and season bound and validates only text fields',()=
  assert.notEqual(C.saveProfile(1405,'1',g.name,g.personId,{label:'تغییر',note:''}),null);
  assert.notEqual(C.saveProfile(1406,'1',g.name,g.personId,{label:'تغییر',note:''}),null);
 });
+test('box correction saves per product code; source, fee, weight, receipts and urgent alert unchanged',()=>{
+ const {C,d,snapshot,receipt,r}=fixture();snapshot([receipt('a','کد 1',20000)]);
+ const g=r('1'),before=JSON.stringify(d.settings.csAccountingSnapshot);
+ assert.notEqual(C.saveBoxes(g,{boxIn:4,boxOut:5,note:'خطا'}),null);
+ assert.notEqual(C.saveBoxes(g,{boxIn:10.5,boxOut:5,note:'خطا'}),null);
+ assert.notEqual(C.saveBoxes(g,{boxIn:'',boxOut:0,note:'خطا'}),null);
+ assert.equal(C.saveBoxes(g,{boxIn:12,boxOut:7,note:'رسید'}),null);
+ const x=r('1');assert.deepEqual([x.boxIn,x.boxOut,x.boxLeft],[12,7,5]);assert.equal(x.rawBoxes.boxIn,10);
+ assert.equal(x.balance,g.balance);assert.equal(x.alert,g.alert);assert.equal(x.initial,g.initial);assert.equal(r('2').boxIn,10);
+ assert.equal(JSON.stringify(d.settings.csAccountingSnapshot),before);assert.equal(d.transactions.length,0);
+ assert.notEqual(C.saveBoxes(g,{boxIn:13,boxOut:7,note:'قدیمی'}),null);
+ assert.equal(C.saveBoxes(x,{boxIn:13,boxOut:7,note:'تصحیح'}),null);
+ assert.equal(r('1').boxCorrection.history.length,1);
+ d.settings.csAccountingSnapshot.productCodes.rows[0].boxIn=14;
+ d.settings.csAccountingSnapshot.productCodes.rows[0].boxLeft=8;
+ assert.equal(r('1').boxStale,true);assert.equal(r('1').boxReview,true);assert.equal(r('1').boxIn,14);
+ assert.equal(r('1').balance,g.balance);
+});
+test('legacy report missing boxes: review resolves after correction and is not interpreted as zero',()=>{
+ const {C,d,r}=fixture();d.settings.csAccountingSnapshot={year:1405,stockDate:'2026-10-03',receiptDate:'2026-10-03',rows:[{code:'101',parts:['1'],name:'باغدار آزمایشی',product:'سیب',initial:50,released:30,remaining:20,fee:5000,paid:0,balance:5000,receipts:[]}],pending:[]};
+ const g=r('1');assert.equal(g.boxReview,true);assert.equal(g.rawBoxes.boxIn,null);
+ assert.equal(C.saveBoxes(g,{boxIn:5,boxOut:3,note:'کاردکس'}),null);
+ assert.equal(r('1').boxReview,false);assert.equal(r('1').review,false);assert.equal(r('1').boxLeft,2);
+ d.settings.csAccountingSnapshot.rows[0].name='دیگر آزمایشی';assert.equal(r('1').boxCorrection,null);assert.equal(r('1').boxReview,true);
+});
+test('legacy internal lot correction retains warehouse document and history, rejects stale and carton-rate changes',()=>{
+ const {LD,d}=fixture(),F=LD.fin;
+ const l={id:'test',personId:'p',code:'100',partition:'1',product:'سیب',inDate:'2026-10-01',weightKg:100,cartons:8,basis:'kg',billing:'monthly',rate:100,warehouseStock:{kgLeft:100,boxLeft:10,inDate:'2026-10-01',outDate:null,movements:[]}};
+ d.csLots=[l];const before=JSON.stringify(l),fee=F.lotFee(l).fee;
+ assert.notEqual(F.correctLotCartons(l.id,before,-1,'خطا'),null);
+ assert.equal(F.correctLotCartons(l.id,before,10,'رسید'),null);
+ const x=LD.db.get('csLots',l.id);assert.equal(x.cartons,10);assert.equal(x.cartonCorrections[0].from,8);assert.equal(F.warehouseDiscrepancy(x),null);assert.equal(F.lotFee(x).fee,fee);
+ assert.equal(JSON.stringify(x.warehouseStock),JSON.stringify(l.warehouseStock));
+ assert.notEqual(F.correctLotCartons(l.id,before,12,'قدیمی'),null);
+ LD.db.put('csLots',{id:l.id,basis:'carton'});const y=LD.db.get('csLots',l.id);
+ assert.notEqual(F.correctLotCartons(l.id,JSON.stringify(y),11,'رسید'),null);
+});

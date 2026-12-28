@@ -506,6 +506,14 @@ LD.fin = {
     const priorities={import:0,customer:1,date:1,weight:1,details:1,missing:2,warehouse:2,payment:3,legacy:3,fee:4};
     return [...items.values()].sort((a,b)=>Math.min(...a.reasons.map(x=>priorities[x.type]))-Math.min(...b.reasons.map(x=>priorities[x.type]))||String(a.code||'').localeCompare(String(b.code||''),'fa',{numeric:true}));
   },
+  correctLotCartons(id,expected,cartons,note) {
+    const l=LD.db.get('csLots',id);
+    if(!l||JSON.stringify(l)!==expected)return 'محموله تغییر کرده است؛ فرم را دوباره باز کنید';
+    if(l.stockOnly||l.importKey&&!l.warehouseStock||l.basis==='carton')return 'برای این محموله از اصلاح آمار کد محصول یا فرم مالی استفاده کنید';
+    if(cartons===''||cartons==null||!this.whole(cartons)||typeof note!=='string'||!note.trim()||note.length>1000)return 'تعداد صحیح غیرمنفی و دلیل اصلاح لازم است';
+    LD.db.put('csLots',{id,cartons:Number(cartons),cartonCorrections:[...(l.cartonCorrections||[]),{from:l.cartons??null,to:Number(cartons),note:note.trim(),date:LD.now()}]});
+    return null;
+  },
   acknowledgeWarehouseDiscrepancy(id,fingerprint) {
     const l=LD.db.get('csLots',id), d=l&&this.warehouseDiscrepancy(l);
     if(!d||d.reviewed||d.fingerprint!==fingerprint)return 'مغایرت تغییر کرده است؛ دوباره بررسی کنید';

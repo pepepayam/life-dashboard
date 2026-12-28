@@ -602,14 +602,30 @@
     document.body.append(i); i.click();
   };
 
+  const reviewLotBoxes=l=>{
+    if(l.stockOnly||l.importKey&&!l.warehouseStock){
+      const C=LD.coldstore,y=Number(l.productYear||l.importSeason||F.seasonBounds(l.inDate)?.year);
+      const r=C.accounts(y).rows.find(r=>r.code===C.code(l.partition)&&(r.personId?r.personId===l.personId:LD.normalize(r.name)===LD.normalize(F.personName(l.personId))));
+      if(r)LD.coldstoreUI.boxesForm(r);else LD.toast('کد محصول و مالک را با گزارش اصلی تطبیق دهید','warn');
+      return;
+    }
+    if(l.basis==='carton'){lotPage.edit(l,{save:v=>F.saveRecord('csLots',v)});return;}
+    const expected=JSON.stringify(l),w=l.warehouseStock;
+    ui.form({title:'اصلاح تعداد جعبه — کد محصول '+LD.faNum(l.partition||'—')+' — '+F.personName(l.personId),
+      value:{cartons:l.cartons??'',note:''},fields:[{k:'cartons',label:'تعداد جعبه ثبت‌شده محموله',type:'number',required:true},{k:'note',label:'دلیل اصلاح / مرجع رسید',type:'textarea',required:true}],
+      extra:()=>h('div',w?h('p','موجودی فیزیکی گزارش: '+LD.fmt(w.boxLeft)+' جعبه؛ مبنای مالی فعلی: '+LD.fmt(l.cartons)+' جعبه'):null,h('p.small.muted','وزن، نرخ، دریافت و گزارش اصلی انبار تغییر نمی‌کنند. سایر مغایرت‌ها باز می‌مانند.')),
+      onSave:v=>{const e=F.correctLotCartons(l.id,expected,v.cartons,v.note);if(e)throw new Error(e);LD.router.refresh();}});
+  };
   LD.pages['coldstore-review']={
     title:'نیازمند رسیدگی',
     render(el){
-      if(LD.coldstoreUI?.reviewCount())el.append(ui.card('رسیدگی به گزارش کد محصول',h('p',LD.faNum(LD.coldstoreUI.reviewCount())+' مورد در گزارش مالی کد محصول'),h('button.btn',{onclick:()=>{sessionStorage.setItem('ld.cstab','codes');LD.router.go('coldstore');}},'مشاهده کدهای محصول')));
+      const codeUI=LD.coldstoreUI, codeRows=codeUI?.reviewRows()||[];
+      if(codeUI?.reviewCount())el.append(ui.card('رسیدگی به گزارش کد محصول',h('p',LD.faNum(codeUI.reviewCount())+' مورد در گزارش کد محصول'),h('button.btn',{onclick:()=>{sessionStorage.setItem('ld.cstab','codes');LD.router.go('coldstore');}},'مشاهده کدهای محصول'),
+        ui.table({rows:codeRows,empty:'موارد بدون کد یکتا را در گزارش بررسی کنید',cols:[{label:'کد محصول',get:r=>LD.faNum(r.code)},{label:'فصل',get:r=>LD.faNum(r.year)},{label:'باغدار',get:r=>r.name},{label:'علت',get:r=>[r.boxReview?'تعداد جعبه نامشخص یا اصلاح نیازمند بازبینی':'',...r.issues,r.unknownPaid?'دریافت بدون تفکیک':'',r.fee===null&&!r.reserved?'تعرفه نیازمند تطبیق':''].filter(Boolean).join('؛ ')||'تطبیق گزارش مالی'},{label:'',get:r=>h('div.btn-row',h('button.btn.sm.primary',{disabled:!codeUI.canEditBoxes(r),onclick:()=>codeUI.boxesForm(r)},'اصلاح تعداد جعبه'),h('button.btn.sm',{onclick:()=>codeUI.editCode(r)},'ویرایش کد محصول'))}]})));
       const items=F.coldstoreReviewItems(), search=h('input.search',{type:'search',placeholder:'نام مشتری، قرارداد یا نوع مغایرت…','aria-label':'جستجوی موارد رسیدگی'});
       const list=h('div.review-list');
       const label=i=>i.key==='import-issue'?'آخرین ورود ناموفق گزارش انبار':[
-        LD.db.get('people',i.personId)?.name||'مشتری نامشخص',i.code?'قرارداد '+LD.faNum(i.code):'بدون شماره قرارداد',i.year?LD.faNum(i.year):''
+        LD.db.get('people',i.personId)?.name||'مشتری نامشخص',i.lotIds?.length?'کد محصول '+[...new Set(i.lotIds.map(id=>LD.db.get('csLots',id)?.partition).filter(Boolean))].map(LD.faNum).join('، '):'',i.code?'قرارداد '+LD.faNum(i.code):'بدون شماره قرارداد',i.year?LD.faNum(i.year):''
       ].filter(Boolean).join(' · ');
       const ack=async r=>{
         if(!(await ui.confirm('مغایرت فیزیکی و مالی را بررسی کرده‌اید؟ این تأیید فقط اعلان را می‌بندد و هیچ مبلغ یا موجودی را تغییر نمی‌دهد.','تأیید رسیدگی',false)))return;
@@ -629,6 +645,7 @@
             r.type==='warehouse'?h('button.btn.sm',{onclick:()=>ack(r)},'تأیید رسیدگی'):null,
             r.lotId?h('button.btn.sm',{onclick:()=>{const l=LD.db.get('csLots',r.lotId);if(l)openLot(l);}},'مشاهده محموله'):null))),
           h('div.btn-row',
+            ...i.lotIds.map(id=>LD.db.get('csLots',id)).filter(Boolean).map(l=>h('button.btn.sm.primary',{onclick:()=>reviewLotBoxes(l)},(l.basis==='carton'?'ویرایش جعبه و مبنای کرایه':'اصلاح تعداد جعبه')+(l.partition?' — کد '+LD.faNum(l.partition):''))),
             i.group?h('button.btn.sm',{onclick:()=>LD.pages.coldstore.contractStatement(i.group.key)},'صورت‌حساب قرارداد'):null,
             i.personId&&LD.db.get('people',i.personId)?h('button.btn.sm',{onclick:()=>LD.pages.coldstore.statement(i.personId)},'صورت‌حساب مشتری'):null,
             i.group?.needsFee&&i.group.manualFee===null&&!i.group.weightUnknown?h('button.btn.sm.primary',{onclick:()=>LD.openCollectionFeeReview(i.group)},'تطبیق مبلغ کامل'):null,

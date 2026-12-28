@@ -184,6 +184,19 @@ LD.coldstore = (() => {
     write('profile',id,{key:r.key,name:r.name,personId:r.personId||'',label:v.label.trim(),note:v.note.trim()});
     return null;
   }
+  // Operational count corrections are separate from imported documents and financial quantities.
+  const boxFingerprint=(r,src)=>JSON.stringify([src.kind,r.key,r.name,r.personId||'',r.boxUnknown||false,r.boxIn??null,r.boxOut??null,r.boxLeft??null,r.initial,r.released,r.remaining,r.contracts,r.movements||[],(r.lots||[]).map(l=>[l.id,l.cartons,l.inCartons,l.outDate||null])]);
+  function saveBoxes(r,v){
+    const a=accounts(r.year), fresh=a.rows.find(x=>x.key===r.key&&profileId(x)===profileId(r));
+    if(!fresh||fresh.reserved||fresh.issues.some(x=>/مشتری|مالک|پیش‌قرارداد/.test(x)))return 'مالک یا کد محصول نیازمند تطبیق است';
+    if(fresh.boxFingerprint!==r.boxFingerprint||JSON.stringify(fresh.boxCorrection)!==JSON.stringify(r.boxCorrection))return 'گزارش یا اصلاح قبلی تغییر کرده؛ فرم را دوباره باز کنید';
+    if(!whole(v.boxIn)||!whole(v.boxOut)||Number(v.boxOut)>Number(v.boxIn)||typeof v.note!=='string'||!v.note.trim()||v.note.length>1000)return 'تعداد صحیح ورود و خروج (خروج حداکثر ورود) و توضیح اصلاح لازم است';
+    const old=fresh.boxCorrection,id=profileId(fresh);
+    write('boxes',id,{key:fresh.key,name:fresh.name,personId:fresh.personId||'',fingerprint:fresh.boxFingerprint,original:fresh.rawBoxes,
+      boxIn:Number(v.boxIn),boxOut:Number(v.boxOut),boxLeft:Number(v.boxIn)-Number(v.boxOut),note:v.note.trim(),
+      history:old?[...(old.history||[]),Object.fromEntries(Object.entries(old).filter(([k])=>k!=='history'))]:[]});
+    return null;
+  }
   function accounts(year=currentYear()){
     const src=source(year), reserves=records('reservation').filter(r=>r.year===year&&r.status!=='cancelled');
     const rows=src.rows.map(r=>({...r,issues:[...(r.issues||[])]}));
@@ -192,9 +205,17 @@ LD.coldstore = (() => {
       if(r){if(r.reservationId&&r.reservationId!==p.id)r.issues.push('کد محصول هم‌زمان در دو پیش‌قرارداد ثبت شده است');else if(!ownerMatches(r,p))r.issues.push('مالک کد در پیش‌قرارداد و گزارش متفاوت است');else r.reservationId=p.id;}
       else rows.push({key:key(year,c),year,code:c,name:personName(p.personId),personId:p.personId,reservationId:p.id,products:[],contracts:[],initial:0,released:0,remaining:0,receipts:[],issues:[],reserved:true});
     }
-    const profiles=new Map(records('profile').map(p=>[p.id,p]));
+    const profiles=new Map(records('profile').map(p=>[p.id,p])), boxes=new Map(records('boxes').map(p=>[p.id,p]));
     for(const r of rows){
       r.profile=profiles.get(profileId(r))||null;
+      r.boxFingerprint=boxFingerprint(r,src);
+      r.rawBoxes={boxIn:r.boxUnknown?null:r.boxIn??null,boxOut:r.boxUnknown?null:r.boxOut??null,boxLeft:r.boxUnknown?null:r.boxLeft??null};
+      r.boxCorrection=boxes.get(profileId(r))||null;
+      const validBoxes=[r.rawBoxes.boxIn,r.rawBoxes.boxOut,r.rawBoxes.boxLeft].every(whole)&&r.rawBoxes.boxIn-r.rawBoxes.boxOut===r.rawBoxes.boxLeft;
+      r.boxStale=!!r.boxCorrection&&r.boxCorrection.fingerprint!==r.boxFingerprint;
+      const corrected=r.boxCorrection&&!r.boxStale&&!r.issues.some(x=>/مشتری|مالک|پیش‌قرارداد/.test(x));
+      r.boxReview=!r.reserved&&!corrected&&(!validBoxes||r.boxStale);
+      if(corrected)Object.assign(r,{boxUnknown:false,boxIn:r.boxCorrection.boxIn,boxOut:r.boxCorrection.boxOut,boxLeft:r.boxCorrection.boxLeft});
       const terms=records('terms').find(t=>t.key===r.key);
       // A code can be reassigned; financial terms are owner-bound.
       const matches=t=>t.key===r.key&&norm(t.name)===norm(r.name);
@@ -218,7 +239,7 @@ LD.coldstore = (() => {
       const ratio=r.initial>0?r.released/r.initial:0;
       Object.assign(r,{terms:verifiedTerms,charges,base,discount:Math.round(discount),fee:discounted,services,paid,rentPaid,servicePaid,unknownPaid,balance,rentBalance,serviceBalance,ratio,
         alert:!r.reserved&&r.initial>0&&r.released-r.initial/2>Number.EPSILON*Math.max(1,r.initial)*8&&(rentBalance===null||rentBalance>0),
-        serviceAlert:services>0&&(serviceBalance===null||serviceBalance>0),review:uncertain||(!r.reserved&&discounted===null)||unknownPaid>0});
+        serviceAlert:services>0&&(serviceBalance===null||serviceBalance>0),review:r.boxReview||uncertain||(!r.reserved&&discounted===null)||unknownPaid>0});
     }
     return {...src,rows};
   }
@@ -262,5 +283,5 @@ LD.coldstore = (() => {
     write('allocation',JSON.stringify([r.key,t.src||'report',t.id]),{key:r.key,name:r.name,fingerprint:receiptFingerprint(t),allocation});return null;
   }
   function voidCharge(id){const r=records('charge').find(x=>x.id===id);if(r&&!r.void)write('charge',id,{...r,void:true});}
-  return {currentYear,code,key,records,source,reconcileCodes,legacyCodes,kgDays,accounts,reservations,saveReservation,saveTerms,saveCharge,voidCharge,allocateReceipt,saveProfile,field};
+  return {currentYear,code,key,records,source,reconcileCodes,legacyCodes,kgDays,accounts,reservations,saveReservation,saveTerms,saveCharge,voidCharge,allocateReceipt,saveProfile,saveBoxes,field};
 })();
