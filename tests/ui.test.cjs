@@ -94,7 +94,7 @@ test('transaction pagination makes more than 500 existing records accessible',as
 });
 test('asset paths and PWA RTL and offline cache preserved, responsive overrides screen-only',()=>{
   const html=source('index.html'),css=source('styles.css'),sw=source('sw.js'),manifest=JSON.parse(source('manifest.webmanifest'));
-  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v23-box-review/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
+  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v24-review-cleanup/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
 });
 test('dashboard and built-in report routes render using production UI with synthetic data',()=>{
   const {LD,Node}=fixture();
@@ -235,4 +235,24 @@ test('review card mounts actionable accounting-code rows and saves box correctio
   await modal.querySelectorAll('button').find(b=>b.textContent==='ذخیره').click();
   assert.equal(LD.coldstore.accounts(1405).rows[0].boxLeft,4);
   assert.equal(JSON.stringify(d.settings.csAccountingSnapshot),before);
+});
+
+test('duplicate legacy notifications are discoverable without write actions; active import warning is still shown',async()=>{
+ const {LD,Node,load}=fixture(),d=LD.state.data;load('coldstore');load('coldstore-ui');
+ const name='باغدار ساختگی';
+ d.people=[{id:'p',name}];
+ const movements=[{id:'1',date:'2026-10-01',type:'ورود',kg:100,box:10},{id:'2',date:'2026-10-02',type:'خروج',kg:60,box:6}];
+ const options={unit:'toman',partition:'yes',grade1:100,grade2:50,grape:100,dateRate:25,generic:'grade1',early:'yes'};
+ const stock={rows:[{contract:'42',partition:'1',name,product:'سیب',kgIn:100,kgOut:60,kgLeft:40,boxIn:10,boxOut:6,boxLeft:4,movements}]};
+ d.settings.csAccountingSnapshot={year:1405,stockDate:'2026-10-03',receiptDate:'2026-10-03',receiptFrom:'2026-09-01',options,productCodes:LD.coldstore.reconcileCodes(stock,{rows:[]},options,1405)};
+ d.csLots=[{id:'l',personId:'p',code:'42',partition:'1',product:'سیب',inDate:'2026-10-01',stockOnly:true,importKey:'42/1',importSeason:1405,reportDate:'2026-10-02',inKg:100,weightKg:40,cartons:4,rate:0,billing:'monthly',basis:'kg',importMovements:movements}];
+ d.settings.csWarehouseImportIssue={date:'2026-10-04',message:'گزارش نامعتبر ساختگی'};
+ const before=JSON.stringify(d),out=new Node('div');LD.pages['coldstore-review'].render(out);
+ const btn=out.querySelectorAll('button').find(b=>b.textContent.includes('سوابق تطبیق‌یافته'));
+ assert.ok(btn);assert.equal(out.querySelectorAll('.review-item').length,1);
+ assert.match(out.querySelector('.review-item').textContent,/گزارش نامعتبر ساختگی/);
+ await btn.click();assert.match(out.querySelector('.review-item').textContent,/باغدار ساختگی/);
+ assert.equal(out.querySelector('.review-item').querySelectorAll('button').length,0);
+ await btn.click();assert.match(out.querySelector('.review-item').textContent,/گزارش نامعتبر ساختگی/);
+ assert.equal(JSON.stringify(d),before);
 });

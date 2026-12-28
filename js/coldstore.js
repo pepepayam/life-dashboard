@@ -243,6 +243,60 @@ LD.coldstore = (() => {
     }
     return {...src,rows};
   }
+  // The accounting snapshot is an operational source, not a settlement of the
+  // old ledger. Archive only duplicate alerts for unpriced historical imports.
+  function splitLegacyReviews(items=F.coldstoreReviewItems()){
+    const active=[],covered=[],cache=new Map(),snap=data().settings.csAccountingSnapshot;
+    const flows=F.flows(),people=LD.db.list('people');
+    function coverage(i){
+      const g=i.group;
+      if(!g||!snap?.productCodes||g.year!==Number(snap.year)||!F.validDate(snap.stockDate)||snap.stockDate>LD.todayISO()||
+        !F.validDate(snap.receiptDate)||snap.receiptDate>snap.stockDate||!F.validDate(snap.receiptFrom)||snap.receiptFrom>snap.receiptDate||snap.receiptFrom>J.toISO(g.year,7,1)||
+        !g.code||g.legacy||g.unallocated||g.manualFee!==null||g.paid!==0)return false;
+      const owner=norm(personName(g.personId));
+      if(!g.personId||!owner||people.filter(p=>norm(p.name)===owner).length!==1)return false;
+      // Even receipts or services independently entered into the old ledger
+      // must remain visible rather than assume they appear in the report.
+      if(flows.some(t=>t.unitId==='coldstore'&&t.personId===g.personId&&
+        (!F.validDate(t.date)||t.date>=J.toISO(g.year,6,1))))return false;
+      if(!cache.has(g.year))cache.set(g.year,accounts(g.year));
+      const a=cache.get(g.year);
+      if(a.kind!=='accounting'||a.unresolved.length)return false;
+      const contract=code(g.code),parts=new Set();
+      if(!contract||!g.lots.length)return false;
+      for(const l of g.lots){
+        const part=code(l.partition);
+        if(!part||parts.has(part)||!l.stockOnly||l.warehouseStock||l.collectionFee||
+          !l.importKey||l.importKey!==l.code+'/'+l.partition||l.rate!==0||
+          !F.validDate(l.reportDate)||l.reportDate>snap.stockDate||
+          Number(l.importSeason??g.year)!==g.year)return false;
+        parts.add(part);
+        const matches=a.rows.filter(r=>r.code===part&&norm(r.name)===owner&&
+          r.contracts.length===1&&code(r.contracts[0])===contract);
+        if(matches.length!==1)return false;
+        const r=matches[0];
+        if(r.review||r.reserved||r.balance===null||r.fee===null||
+          !r.products.some(p=>norm(p)===norm(l.product))||
+          ![r.initial,r.released,r.remaining].every(quantity)||r.initial<=0||
+          Math.abs(r.initial-r.released-r.remaining)>0.01||!r.movements?.length)return false;
+        const identity=m=>JSON.stringify([String(m.id),m.type,m.date,m.box,m.kg]);
+        const movements=new Set(r.movements.map(identity));
+        if(l.importMovements?.some(m=>!movements.has(identity(m))))return false;
+        // For a previous summary with no movements, never accept a decrease
+        // of cumulative intake or known cumulative release.
+        if(quantity(l.inKg)&&r.initial+0.01<Number(l.inKg))return false;
+        if(!l.outDate&&quantity(l.inKg)&&quantity(l.weightKg)&&
+          r.released+0.01<Number(l.inKg)-Number(l.weightKg))return false;
+      }
+      const reportParts=a.rows.filter(r=>norm(r.name)===owner&&r.contracts.some(c=>code(c)===contract));
+      return reportParts.length===parts.size&&reportParts.every(r=>parts.has(r.code));
+    }
+    for(const i of items){
+      if(i.reasons.every(r=>r.type==='fee'||r.type==='weight')&&coverage(i))covered.push(i);
+      else active.push(i);
+    }
+    return {active,covered};
+  }
   function reservations(year=currentYear()){
     const a=accounts(year);
     return records('reservation').filter(p=>p.year===year).map(p=>{
@@ -283,5 +337,5 @@ LD.coldstore = (() => {
     write('allocation',JSON.stringify([r.key,t.src||'report',t.id]),{key:r.key,name:r.name,fingerprint:receiptFingerprint(t),allocation});return null;
   }
   function voidCharge(id){const r=records('charge').find(x=>x.id===id);if(r&&!r.void)write('charge',id,{...r,void:true});}
-  return {currentYear,code,key,records,source,reconcileCodes,legacyCodes,kgDays,accounts,reservations,saveReservation,saveTerms,saveCharge,voidCharge,allocateReceipt,saveProfile,saveBoxes,field};
+  return {currentYear,code,key,records,source,reconcileCodes,legacyCodes,kgDays,accounts,reservations,saveReservation,saveTerms,saveCharge,voidCharge,allocateReceipt,saveProfile,saveBoxes,field,splitLegacyReviews};
 })();

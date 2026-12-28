@@ -126,3 +126,46 @@ test('legacy internal lot correction retains warehouse document and history, rej
  LD.db.put('csLots',{id:l.id,basis:'carton'});const y=LD.db.get('csLots',l.id);
  assert.notEqual(F.correctLotCartons(l.id,JSON.stringify(y),11,'رسید'),null);
 });
+
+function duplicateReviewFixture(){
+ const f=fixture(),{d,LD}=f;
+ f.snapshot();
+ d.settings.csAccountingSnapshot.receiptFrom='2026-09-01';
+ d.csLots=f.stock.rows.map((r,i)=>({id:'lot'+i,personId:'p',code:r.contract,partition:r.partition,product:r.product,
+  stockOnly:true,importKey:r.contract+'/'+r.partition,importSeason:1405,reportDate:'2026-10-02',
+  inDate:'2026-10-01',weightKg:r.kgLeft,inKg:r.kgIn,cartons:r.boxLeft,inCartons:r.boxIn,
+  rate:0,basis:'kg',billing:'monthly',importMovements:r.movements}));
+ return f;
+}
+test('only duplicate stock-only alert is archived; report amounts and urgent collection stay unchanged',()=>{
+ const {C,LD,d,r}=duplicateReviewFixture();
+ const raw=LD.fin.coldstoreReviewItems();assert.equal(raw.length,1);
+ assert.ok(raw[0].reasons.some(x=>x.type==='fee'));
+ const before=JSON.stringify(d),due=r('1').balance;
+ const split=C.splitLegacyReviews(raw);
+ assert.equal(split.covered.length,1);assert.equal(split.active.length,0);
+ assert.equal(r('1').alert,true);assert.equal(r('1').balance,due);assert.equal(JSON.stringify(d),before);
+});
+test('keep alert when source mismatch, missing code, rated lot, independent error or corrected historical movement',()=>{
+ for(const mutate of [
+  f=>{f.d.settings.csAccountingSnapshot.productCodes.rows[0].name='شخص دیگر';},
+  f=>{f.d.settings.csAccountingSnapshot.productCodes.rows.pop();},
+  f=>{f.d.csLots[0].stockOnly=false;},
+  f=>{f.d.csLots[0].rate=10;},
+  f=>{f.d.csLots[0].reportDate='2026-10-04';},
+  f=>{f.d.csLots[0].importMovements[0]={...f.d.csLots[0].importMovements[0],id:'different'};},
+  f=>{f.d.csLots[0].warehouseMissing={date:'2026-10-04'};},
+  f=>{f.d.settings.csAccountingSnapshot.productCodes.rows[0].boxLeft=3;},
+  f=>{f.d.people.push({id:'duplicate',name:f.d.people[0].name});},
+  f=>{f.d.transactions.push({id:'income',type:'income',unitId:'coldstore',personId:'p',amount:500,date:'2026-10-03'});}
+ ]){
+  const f=duplicateReviewFixture(); mutate(f);
+  const split=f.C.splitLegacyReviews();assert.equal(split.covered.length,0);assert.ok(split.active.length>0);
+ }
+});
+test('previous import failure remains active even when duplicate old contract alerts are archived',()=>{
+ const {C,d}=duplicateReviewFixture();
+ d.settings.csWarehouseImportIssue={date:'2026-10-04',message:'آزمون خطای ورود'};
+ const s=C.splitLegacyReviews();
+ assert.equal(s.covered.length,1);assert.equal(s.active.length,1);assert.equal(s.active[0].key,'import-issue');
+});

@@ -622,7 +622,9 @@
       const codeUI=LD.coldstoreUI, codeRows=codeUI?.reviewRows()||[];
       if(codeUI?.reviewCount())el.append(ui.card('رسیدگی به گزارش کد محصول',h('div',h('p',LD.faNum(codeUI.reviewCount())+' مورد در گزارش کد محصول'),
         ui.table({rows:codeRows,empty:'موارد بدون کد یکتا را در گزارش بررسی کنید',cols:[{label:'کد محصول',get:r=>LD.faNum(r.code)},{label:'فصل',get:r=>LD.faNum(r.year)},{label:'باغدار',get:r=>r.name},{label:'علت',get:r=>[r.boxReview?'تعداد جعبه نامشخص یا اصلاح نیازمند بازبینی':'',...r.issues,r.unknownPaid?'دریافت بدون تفکیک':'',r.fee===null&&!r.reserved?'تعرفه نیازمند تطبیق':''].filter(Boolean).join('؛ ')||'تطبیق گزارش مالی'},{label:'',get:r=>h('div.btn-row',h('button.btn.sm.primary',{disabled:!codeUI.canEditBoxes(r),onclick:()=>codeUI.boxesForm(r)},'اصلاح تعداد جعبه'),h('button.btn.sm',{onclick:()=>codeUI.editCode(r)},'ویرایش کد محصول'))}]})),h('button.btn',{onclick:()=>{sessionStorage.setItem('ld.cstab','codes');LD.router.go('coldstore');}},'مشاهده کدهای محصول')));
-      const items=F.coldstoreReviewItems(), search=h('input.search',{type:'search',placeholder:'نام مشتری، قرارداد یا نوع مغایرت…','aria-label':'جستجوی موارد رسیدگی'});
+      const raw=F.coldstoreReviewItems(), {active:items,covered}=LD.coldstore?.splitLegacyReviews(raw)||{active:raw,covered:[]};
+      let showingCovered=false;
+      const search=h('input.search',{type:'search',placeholder:'نام مشتری، قرارداد یا نوع مغایرت…','aria-label':'جستجوی موارد رسیدگی'});
       const list=h('div.review-list');
       const label=i=>i.key==='import-issue'?'آخرین ورود ناموفق گزارش انبار':[
         LD.db.get('people',i.personId)?.name||'مشتری نامشخص',i.lotIds?.length?'کد محصول '+[...new Set(i.lotIds.map(id=>LD.db.get('csLots',id)?.partition).filter(Boolean))].map(LD.faNum).join('، '):'',i.code?'قرارداد '+LD.faNum(i.code):'بدون شماره قرارداد',i.year?LD.faNum(i.year):''
@@ -635,7 +637,7 @@
       };
       const draw=()=>{
         const q=LD.normalize(search.value||'');
-        const shown=items.filter(i=>!q||LD.normalize([label(i),...i.reasons.map(r=>r.label)].join(' ')).includes(q));
+        const shown=(showingCovered?covered:items).filter(i=>!q||LD.normalize([label(i),...i.reasons.map(r=>r.label)].join(' ')).includes(q));
         list.replaceChildren(...(shown.length?shown.map(i=>h('article.review-item',
           h('div.review-heading',h('h3',label(i)),ui.badge(LD.faNum(i.reasons.length)+' مورد','warn')),
           h('ul.review-reasons',i.reasons.map(r=>h('li',
@@ -644,7 +646,7 @@
             r.type==='warehouse'?h('div.small.muted','تاریخ مالی: '+(r.financialIn?J.fmt(r.financialIn):'نامشخص')+' / '+(r.financialOut?J.fmt(r.financialOut):'بدون خروج کامل')+'؛ گزارش انبار: '+(r.physicalIn?J.fmt(r.physicalIn):'نامشخص')+' / '+(r.physicalOut?J.fmt(r.physicalOut):'بدون خروج کامل')):null,
             r.type==='warehouse'?h('button.btn.sm',{onclick:()=>ack(r)},'تأیید رسیدگی'):null,
             r.lotId?h('button.btn.sm',{onclick:()=>{const l=LD.db.get('csLots',r.lotId);if(l)openLot(l);}},'مشاهده محموله'):null))),
-          h('div.btn-row',
+          showingCovered?null:h('div.btn-row',
             ...i.lotIds.map(id=>LD.db.get('csLots',id)).filter(Boolean).map(l=>h('button.btn.sm.primary',{onclick:()=>reviewLotBoxes(l)},(l.basis==='carton'?'ویرایش جعبه و مبنای کرایه':'اصلاح تعداد جعبه')+(l.partition?' — کد '+LD.faNum(l.partition):''))),
             i.group?h('button.btn.sm',{onclick:()=>LD.pages.coldstore.contractStatement(i.group.key)},'صورت‌حساب قرارداد'):null,
             i.personId&&LD.db.get('people',i.personId)?h('button.btn.sm',{onclick:()=>LD.pages.coldstore.statement(i.personId)},'صورت‌حساب مشتری'):null,
@@ -655,7 +657,8 @@
       };
       search.addEventListener('input',draw);
       el.append(h('div.review-summary',h('div',h('h2',LD.faNum(items.length)+' مورد باز'),h('p.small.muted','قراردادهای ناقص و مغایرت‌های انبار و مالی؛ جدا از هشدار وصول حق‌الحفاظ.')),h('button.btn',{onclick:()=>LD.router.go('coldstore')},'بازگشت به سردخانه')),
-        h('div.toolbar',search),list);
+        h('div.toolbar',search,covered.length?h('button.btn',{type:'button',onclick:e=>{showingCovered=!showingCovered;e.currentTarget.textContent=showingCovered?'بازگشت به موارد باز':'سوابق تطبیق‌یافته ('+LD.faNum(covered.length)+')';draw();}},'سوابق تطبیق‌یافته ('+LD.faNum(covered.length)+')'):null),
+        covered.length?h('p.small.muted','اعلان‌های تکراری دفتر قدیمی تحت پوشش گزارش معتبر کد محصول از شمارش خارج شده‌اند؛ اطلاعات و بدهی‌ها حذف یا تسویه نشده‌اند. موارد حل‌نشده همچنان باز هستند.'):null,list);
       draw();
     }
   };

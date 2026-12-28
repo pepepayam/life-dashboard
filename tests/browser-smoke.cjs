@@ -22,7 +22,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await context.route(url=>url.origin!==origin,route=>route.abort());
     const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(String(e)));
     await page.goto(origin);
-    assert.equal(await page.title(),'نسخه ۲۳ | داشبورد زندگی');
+    assert.equal(await page.title(),'نسخه ۲۴ | داشبورد زندگی');
     await page.getByRole('button',{name:/فقط همین دستگاه/}).click();
     await page.getByRole('heading',{name:'ساخت داشبورد جدید'}).waitFor();
     await page.waitForFunction(()=>document.activeElement===document.querySelector('#gate input[placeholder="رمز عبور"]'));
@@ -31,7 +31,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.getByPlaceholder('تکرار رمز عبور',{exact:true}).fill('Synthetic-local-only-123!');
     await page.getByRole('button',{name:'ساخت',exact:true}).click();
     try{await page.locator('.balance-card').waitFor();}catch(e){throw Error('Initial setup: '+await page.locator('#gate .err').allTextContents()+'; '+errors.join('; ')+'; '+e.message);}
-    assert.equal(await page.title(),'نسخه ۲۳ | داشبورد زندگی');
+    assert.equal(await page.title(),'نسخه ۲۴ | داشبورد زندگی');
     assert.equal(await page.evaluate(()=>LD.state.backend),'local');
     assert.equal(await page.evaluate(()=>document.body.dataset.trial),'local');
     await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
@@ -61,7 +61,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     // Real same-origin browser request against a fake upstream; no real API access.
     await page.locator('#nav .nav-link[data-nav="assistant"]').click();
     await page.getByRole('button',{name:/^وضعیت مالی/}).click();
-    assert.match(await page.title(),/^نسخه ۲۳ \| داشبورد زندگی — /);
+    assert.match(await page.title(),/^نسخه ۲۴ \| داشبورد زندگی — /);
     const cloudQuestion=page.getByLabel('سؤال ابری',{exact:true});
     await cloudQuestion.fill('خلاصه را بررسی کن');
     await page.getByRole('button',{name:'پیش‌نمایش اطلاعات ارسالی',exact:true}).click();
@@ -81,7 +81,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v23-box-review');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v24-review-cleanup');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -90,7 +90,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     assert.equal(unreachable,true,'server is actually unavailable');
     await page.goto(origin+'/index.html');
     console.log(engine+' offline navigation successful; checking unlock');
-    assert.equal(await page.title(),'نسخه ۲۳ | داشبورد زندگی');
+    assert.equal(await page.title(),'نسخه ۲۴ | داشبورد زندگی');
     await page.getByRole('heading',{name:'ورود',exact:true}).waitFor();
     await page.getByPlaceholder('رمز عبور',{exact:true}).fill('wrong-synthetic-pass');
     await page.getByRole('button',{name:'باز کردن',exact:true}).click();
