@@ -93,7 +93,7 @@ LD.ui = (() => {
 
   const confirm = (msg, okLabel = 'تأیید', danger = true) => new Promise((res) => {
     let m; const done = (v) => { res(v); m.close(); };
-    m = modal({ title: 'تأیید', body: h('p', msg), actions: [h('button.btn', { onclick: () => done(false) }, 'انصراف'), h('button.btn' + (danger ? '.danger' : '.primary'), { onclick: () => done(true) }, okLabel)], onClose: () => res(false) });
+    m = modal({ title: 'تأیید', body: h('p', {style:{whiteSpace:'pre-wrap'}}, msg), actions: [h('button.btn', { onclick: () => done(false) }, 'انصراف'), h('button.btn' + (danger ? '.danger' : '.primary'), { onclick: () => done(true) }, okLabel)], onClose: () => res(false) });
   });
 
   const askPassword = (msg) => new Promise((res, rej) => {

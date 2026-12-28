@@ -45,6 +45,8 @@ LD.fin = {
     }
     if (col === 'assets' && (!nn(v.qty) || !nn(v.value) || !nn(v.buyPrice))) return badAmount;
     if (col === 'csLots') {
+      const old=v.id&&LD.db.get(col,v.id);
+      if(old?.warehouseStock && ['personId','code','partition','inDate'].some(k=>String(old[k]??'')!==String(v[k]??''))) return 'هویت و تاریخ پایه قرارداد پیوندخورده به گزارش قابل تغییر نیست؛ ابتدا تطبیق انجام شود';
       if (v.appleTariffYear!=null && (this.appleTariffYear(v)!==v.appleTariffYear || !['grade1','grade2'].includes(v.appleGrade))) return 'فصل یا مبنای تعرفه سیب تغییر کرده؛ درجه را مجدداً انتخاب یا نرخ دستی را تأیید کنید';
       if (!nn(v.weightKg) || !whole(v.cartons) || (v.billing !== 'seasonal' && !nn(v.rate)) || !this.validDate(v.inDate) || (v.outDate && (!this.validDate(v.outDate) || v.outDate < v.inDate))) return 'وزن، تعداد، نرخ و تاریخ ورود/خروج را بررسی کنید';
       if (v.billing === 'seasonal' && !v.stockOnly) {
@@ -59,6 +61,10 @@ LD.fin = {
   saveRecord(col, v) {
     const error = this.validate(col, v); if (error) return error;
     const record = { ...v };
+    if(col==='csLots'&&v.id){
+      const old=LD.db.get(col,v.id);
+      if(old?.warehouseStock){record.warehouseStock=old.warehouseStock;record.importKey=old.importKey;record.stockOnly=old.stockOnly;}
+    }
     if (col === 'csLots' && !record.id && !record.code && !record.importKey) record.exitGroupId = LD.uid();
     if (['transactions','cheques'].includes(col) && record.csContractKey) {
       const payment = col==='cheques'?{...record,type:record.direction==='in'?'income':'expense'}:record;
@@ -87,7 +93,21 @@ LD.fin = {
   dailySales(sales) {
     return Object.entries(LD.groupBy(sales, s => s.date)).map(([date, rows]) => ({ date, cash: LD.sum(rows,s=>s.cash), card: LD.sum(rows,s=>s.card), online: LD.sum(rows,s=>s.online), customers: LD.sum(rows,s=>s.customers) })).sort((a,b)=>a.date.localeCompare(b.date));
   },
-  activeLots(asOf = LD.todayISO()) { return LD.state.data.csLots.filter(l => l.inDate <= asOf && (!l.outDate || l.outDate > asOf)); },
+  // Warehouse snapshots are operational only, never a billing quantity.
+  physicalLot(l, asOf=LD.todayISO()) {
+    const w=l?.warehouseStock;
+    if(!w||w.date>asOf)return l;
+    return {...l,inDate:w.inDate,outDate:w.outDate,weightKg:w.kgLeft,cartons:w.boxLeft,inKg:w.kgIn,inCartons:w.boxIn,
+      product:w.product||l.product,room:w.room||l.room,reportDate:w.date,reportVerified:w.verified,importMovements:w.movements};
+  },
+  activeLots(asOf = LD.todayISO()) { return LD.state.data.csLots.map(l=>this.physicalLot(l,asOf)).filter(l => l.inDate <= asOf && (!l.outDate || l.outDate > asOf)); },
+  stockIntakeInPeriod(from,to) {
+    return LD.sum(LD.state.data.csLots,l=>{
+      const p=this.physicalLot(l);
+      if(p.importMovements?.length)return LD.sum(p.importMovements.filter(m=>m.type==='ورود'&&(!from||m.date>=from)&&(!to||m.date<=to)),m=>m.kg);
+      return !l.stockOnly&&(!from||l.inDate>=from)&&(!to||l.inDate<=to)?Number(l.weightKg)||0:0;
+    });
+  },
   exitLot(id, v) {
     const l = LD.db.get('csLots', id);
     if (!l || l.outDate || l.stockOnly || l.importKey) return 'خروج محموله واردشده از گزارش یا بسته‌شده باید پس از تطبیق دستی انجام شود';
@@ -114,6 +134,7 @@ LD.fin = {
     for (const a of d.assets) if (!a.sold && a.currency && !this.rate(a.currency)) issues.push('نرخ دارایی «' + a.name + '» ثبت نشده است');
     for (const t of d.transactions) if (this.validate('transactions',t)) issues.push('تراکنش «'+(t.desc||t.id)+'» نیازمند تطبیق است');
     if (d.csLots.some(l => l.billing==='seasonal' && !l.stockOnly && this.lotFee(l).invalid)) issues.push('کرایه دوره‌ای برخی محموله‌ها نیازمند تطبیق است؛ این کرایه‌ها در جمع منظور نشده‌اند');
+    if (d.csLots.some(l => l.warehouseStock)) issues.push('موجودی واقعی مستقل از اطلاعات مالی قبلی است؛ مطالبات قراردادهای پیوندخورده نیازمند تطبیق هستند');
     if (d.csLots.some(l => l.importKey)) issues.push('محموله‌های واردشده از گزارش سردخانه نیازمند تطبیق تاریخ و کرایه با قرارداد هستند؛ محموله‌های صرفاً آماری در مطالبات نیستند');
     for (const l of d.loans) if (this.validate('loans', l)) issues.push('وام «' + l.title + '» نیازمند بررسی است');
     for (const l of d.loans) if (l.closed && this.loanInfo(l).left) issues.push('وام «' + l.title + '» بسته شده ولی اقساط باقیمانده دارد؛ بررسی تسویه دستی');
@@ -319,15 +340,16 @@ LD.fin = {
       let initial=0, released=0, fee=0, weightUnknown=false, feeUnknown=false;
       const legacy = JSON.parse(g.key)[2]==='legacy' && g.lots.length>1;
       for (const l of g.lots) {
-        const closed = !!l.outDate && this.validDate(l.outDate) && l.outDate<=asOf;
-        const w = Number(l.weightKg);
-        const total = l.stockOnly ? Number(l.inKg) : w;
-        if (!this.positive(total) || !this.nonnegative(l.weightKg) || l.weightKg==null || l.weightKg==='' ||
-            (l.outDate && (!this.validDate(l.outDate)||l.outDate<l.inDate)) || (!closed && w>total)) weightUnknown=true;
+        const physical=this.physicalLot(l,asOf), separate=physical!==l;
+        const closed = !!physical.outDate && this.validDate(physical.outDate) && physical.outDate<=asOf;
+        const w = Number(physical.weightKg);
+        const total = l.stockOnly || separate ? Number(physical.inKg) : w;
+        if (!this.positive(total) || !this.nonnegative(physical.weightKg) || physical.weightKg==null || physical.weightKg==='' ||
+            (physical.outDate && (!this.validDate(physical.outDate)||physical.outDate<physical.inDate)) || (!closed && w>total)) weightUnknown=true;
         else { initial+=total; released+=closed?total:total-w; }
         const f=this.lotFee(l,asOf);
         const rateKnown=l.billing==='seasonal'?this.validSeasonRates(l):l.rate!=null&&l.rate!==''&&this.nonnegative(l.rate);
-        if(l.stockOnly || f.invalid || !rateKnown || !Number.isSafeInteger(f.fee) || f.fee<0) feeUnknown=true;
+        if(l.stockOnly || separate || f.invalid || !rateKnown || !Number.isSafeInteger(f.fee) || f.fee<0) feeUnknown=true;
         else fee+=f.fee;
       }
       if (!Number.isSafeInteger(fee)) feeUnknown=true;
@@ -336,7 +358,10 @@ LD.fin = {
       // Numeric tolerance only removes binary floating-point noise at exactly half.
       const exceeded=!weightUnknown && initial>0 && released-initial/2>Number.EPSILON*Math.max(1,initial)*8;
       // A summary import may lack a tariff. Only a user-verified full fee can resolve that.
-      const fingerprint=JSON.stringify(g.lots.map(l=>[l.id,l.weightKg,l.inKg,l.outDate||'',l.partition||'']).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+      const fingerprint=JSON.stringify(g.lots.map(l=>{
+        const p=this.physicalLot(l,asOf);
+        return p===l?[l.id,l.weightKg,l.inKg,l.outDate||'',l.partition||'']:[l.id,p.weightKg,p.inKg,p.outDate||'',l.partition||'',p.importMovements,l.weightKg,l.cartons,l.rate,l.seasonRate,l.seasonDailyRate,l.billing,l.basis,l.outDate];
+      }).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
       const verified=g.lots.map(l=>l.collectionFee).filter(v=>v&&v.key===g.key&&v.fingerprint===fingerprint&&typeof v.amount==='number'&&this.whole(v.amount));
       const needsFee=feeUnknown||legacy;
       const manualFee=needsFee&&verified.length&&verified.every(v=>v.amount===verified[0].amount)?verified[0].amount:null;

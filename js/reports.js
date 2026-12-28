@@ -99,19 +99,19 @@
     coldstore: {
       title: 'گزارش سردخانه', desc: 'موجودی اتاق‌ها، محصولات، مطالبات و سود', period: true, noUnit: true,
       run({ from, to }) {
-        const lots = LD.state.data.csLots, active = F.activeLots();
+        const active = F.activeLots();
         const recv = F.coldstoreReceivables().sort((a, b) => b.balance - a.balance);
         const p = F.pnl({ from, to, unitId: 'coldstore' });
-        const inPeriod = lots.filter((l) => !l.stockOnly && (!from || l.inDate >= from) && (!to || l.inDate <= to));
         const byProd = Object.entries(LD.groupBy(active, (l) => l.product)).map(([k, a]) => ({ k, kg: LD.sum(a, (l) => l.weightKg), ct: LD.sum(a, (l) => l.cartons), n: a.length }));
         const byRoom = Object.entries(LD.groupBy(active, (l) => l.room || 'بدون اتاق')).map(([k, a]) => ({ k, kg: LD.sum(a, (l) => l.weightKg), ct: LD.sum(a, (l) => l.cartons), cap: ((LD.state.data.settings.coldRooms || []).find((r) => r.name === k) || {}).capacityKg }));
         return h('div',
           h('div.kpis.sm', ui.kpi('درآمد دوره', LD.money(p.income)), ui.kpi('هزینه دوره', LD.money(p.expense)), ui.kpi('سود دوره', LD.money(p.net), null, p.net >= 0 ? 'good' : 'bad'),
-            ui.kpi('ورودی در دوره', LD.fmt(LD.sum(inPeriod, (l) => l.weightKg) / 1000, 1) + ' تن'), ui.kpi('موجودی فعلی', LD.fmt(LD.sum(active, (l) => l.weightKg) / 1000, 1) + ' تن'), ui.kpi('کل مطالبات', LD.money(LD.sum(recv, (r) => r.balance)), null, 'bad')),
+            ui.kpi('ورودی ثبت‌شده در دوره', LD.fmt(F.stockIntakeInPeriod(from,to) / 1000, 1) + ' تن'), ui.kpi('موجودی فعلی', LD.fmt(LD.sum(active, (l) => l.weightKg) / 1000, 1) + ' تن'), ui.kpi('کل مطالبات', LD.money(LD.sum(recv, (r) => r.balance)), null, 'bad')),
           h('div.grid2',
             sec('موجودی اتاق‌ها', ui.table({ rows: byRoom, cols: [{ label: 'اتاق', get: (r) => r.k }, { label: 'کیلوگرم', num: true, get: (r) => LD.fmt(r.kg) }, { label: 'کارتن', num: true, get: (r) => LD.fmt(r.ct) }, { label: 'اشغال', num: true, get: (r) => r.cap ? LD.pct(r.kg / r.cap) : '—' }] })),
             sec('موجودی محصولات', ui.table({ rows: byProd, cols: [{ label: 'محصول', get: (r) => r.k }, { label: 'محموله', num: true, get: (r) => LD.fmt(r.n) }, { label: 'کیلوگرم', num: true, get: (r) => LD.fmt(r.kg) }, { label: 'کارتن', num: true, get: (r) => LD.fmt(r.ct) }] }))),
           sec('محموله‌های در انبار', ui.table({ rows: active.slice().sort((a, b) => F.lotCode(a).localeCompare(F.lotCode(b), 'fa', { numeric: true })), empty: 'محموله‌ای در انبار نیست', cols: [{ label: 'کد', get: (l) => F.lotCode(l) || '—' }, { label: 'مشتری', get: (l) => F.personName(l.personId) }, { label: 'محصول', get: (l) => l.product + (l.variety ? ' · ' + l.variety : '') }, { label: 'اتاق', get: (l) => l.room || '—' }, { label: 'کارتن', num: true, get: (l) => LD.fmt(l.cartons || 0) }, { label: 'کیلوگرم', num: true, get: (l) => LD.fmt(l.weightKg || 0) }, { label: 'ورود', get: (l) => J.fmt(l.inDate) }] })),
+          LD.state.data.csLots.some(l=>l.warehouseStock)?h('p.warn','موجودی گزارش از مبنای مالی مستقل است؛ مطالبات قراردادهای پیوندخورده نیازمند تطبیق هستند.'):null,
           sec('مطالبات از مشتریان', ui.table({ rows: recv, empty: 'مطالبه‌ای وجود ندارد', cols: [{ label: 'کد', get: (r) => F.personCode(r.personId) || '—' }, { label: 'مشتری', get: (r) => F.personName(r.personId) }, { label: 'تلفن', get: (r) => { const x = LD.db.get('people', r.personId); return x && x.phone ? LD.faNum(x.phone) : '—'; } }, { label: 'جمع کرایه', num: true, get: (r) => LD.money(r.fees) }, { label: 'پرداختی', num: true, get: (r) => LD.money(r.paid) }, { label: 'مانده', num: true, get: (r) => h('b', LD.money(r.balance)) }] })),
           sec('هزینه‌های سردخانه', catTable(sumBy(p.exp, (x) => x.categoryId || '').sort((a, b) => b.value - a.value), p.expense)));
       },

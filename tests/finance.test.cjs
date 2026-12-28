@@ -444,3 +444,70 @@ test('warehouse: duplicate docs, wrong totals, mismatching details, unsafe XML a
   const bad=imp.parseReport(warehouseXML('documents',m=>m[1][1]='99'));
   assert.throws(()=>imp.applyReport(bad,false));assert.deepEqual(plain(d),before);
 });
+
+test('warehouse: verified operational reconciliation preserves rated ledger and receipts, projects actual stock and alert',()=>{
+  const {LD,F,d,lot,tx,changes}=fixture(), imp=LD.coldstoreImport;
+  const rep=imp.reconcileReports([imp.parseReport(warehouseXML('cardex')),imp.parseReport(warehouseXML('documents'))]);
+  d.people=[{id:'p',name:'مشتری & آزمایشی',role:'customer'}];
+  d.csLots=[lot({code:'778',partition:'1',importKey:'778/1',reportDate:'2026-11-28',weightKg:100,cartons:10,rate:123})];
+  const key=F.coldstoreContractKey(d.csLots[0]), categoryId=d.categories.find(c=>c.unitId==='coldstore'&&c.name==='کرایه نگهداری').id;
+  d.transactions=[tx({personId:'p',unitId:'coldstore',categoryId,csContractKey:key,amount:200})];
+  const before=plain(d), feeBefore=F.customerStatement('p').fees;
+  const preview=imp.applyReport(rep,true);assert.equal(preview.separate,1);assert.equal(preview.differences.length,1);
+  assert.deepEqual(plain(d),before);assert.equal(changes.length,0);
+  imp.applyReport(rep,false);
+  assert.equal(d.csLots.length,3);assert.equal(changes.length,1);
+  for(const [k,v] of Object.entries(before.csLots[0]))assert.deepEqual(d.csLots[0][k],v,k);
+  assert.deepEqual(plain(d.transactions),before.transactions);
+  assert.equal(F.customerStatement('p').fees,feeBefore);
+  assert.equal(F.activeLots().reduce((n,l)=>n+l.weightKg,0),80);
+  assert.equal(F.stockIntakeInPeriod('2026-01-01','2026-12-26'),230);
+  const g=F.coldstoreCollection().find(g=>g.code==='778');
+  assert.equal(g.key,key);assert.equal(g.initial,200);assert.equal(g.released,120);assert.equal(g.paid,200);assert.equal(g.fee,null);assert.ok(g.alert);
+  assert.equal(F.setCollectionFee(key,g.fingerprint,200),null);
+  assert.equal(F.coldstoreCollection().find(g=>g.key===key).alert,false);
+  const after=plain(d);assert.equal(imp.applyReport(rep,false).upd,0);assert.deepEqual(plain(d),after);
+  assert.ok(F.saveRecord('csLots',{...d.csLots[0],code:'different'}));
+  assert.ok(F.exitLot('lot',{outDate:'2026-12-01',cartons:1,weightKg:10}));
+});
+
+test('warehouse: single source cannot change rated inventory; verified manual match unique, ambiguous or missing identity blocked',()=>{
+  const {LD,F,d,lot}=fixture(), imp=LD.coldstoreImport;
+  const card=imp.parseReport(warehouseXML('cardex')), rep=imp.reconcileReports([card,imp.parseReport(warehouseXML('documents'))]);
+  d.people=[{id:'p',name:'مشتری & آزمایشی',role:'customer'}];
+  d.csLots=[lot({code:'778',partition:'1'})];const before=plain(d);
+  assert.throws(()=>imp.applyReport(card,false));assert.deepEqual(plain(d),before);
+  d.csLots[0].partition='';assert.throws(()=>imp.applyReport(rep,false));assert.equal(d.csLots.length,1);
+  d.csLots[0].partition='1';imp.applyReport(rep,false);
+  assert.equal(d.csLots.length,3);assert.equal(d.csLots[0].importKey,'778/1');assert.equal(F.activeLots()[0].weightKg,20);
+});
+
+test('warehouse: missing rows preserved, older or changed operational documents refused atomically',()=>{
+  const {LD,F,d,lot}=fixture(), imp=LD.coldstoreImport;
+  const rep=imp.reconcileReports([imp.parseReport(warehouseXML('cardex')),imp.parseReport(warehouseXML('documents'))]);
+  d.people=[{id:'p',name:'مشتری & آزمایشی',role:'customer'}];
+  d.csLots=[lot({code:'778',partition:'1',importKey:'778/1'}),lot({id:'unmatched',code:'900',importKey:'900/9',weightKg:10})];
+  assert.equal(imp.applyReport(rep,true).unmatched,1);imp.applyReport(rep,false);
+  const before=plain(d);
+  assert.throws(()=>imp.applyReport({...rep,date:'2026-10-01'},false));
+  const changed=plain(rep);changed.rows[0].movements[0].id='changed';
+  assert.throws(()=>imp.applyReport(changed,false));
+  assert.deepEqual(plain(d),before);
+  assert.equal(F.activeLots().find(l=>l.id==='unmatched').weightKg,10);
+});
+
+test('warehouse: full physical exit of rated lot preserves financial closure; exact half still exempt',()=>{
+  const {LD,F,d,lot}=fixture(), imp=LD.coldstoreImport;
+  const rep=imp.reconcileReports([imp.parseReport(warehouseXML('cardex')),imp.parseReport(warehouseXML('documents'))]);
+  d.people=[{id:'q',name:'مشتری دیگر آزمایشی',role:'customer'}];
+  d.csLots=[lot({personId:'q',code:'779',partition:'3',importKey:'779/3',weightKg:30,cartons:3})];
+  const fee=F.lotFee(d.csLots[0]).fee;
+  imp.applyReport(rep,false);
+  assert.equal(d.csLots[0].outDate,undefined);
+  assert.equal(F.activeLots().some(l=>l.id==='lot'),false);
+  assert.equal(F.lotFee(d.csLots[0]).fee,fee);
+  const g=F.coldstoreCollection().find(g=>g.code==='779');assert.equal(g.ratio,1);assert.ok(g.alert);
+  const w=d.csLots[0].warehouseStock;
+  d.csLots[0].warehouseStock={...w,outDate:null,kgLeft:15,boxLeft:1};
+  assert.equal(F.coldstoreCollection().find(g=>g.code==='779').alert,false);
+});

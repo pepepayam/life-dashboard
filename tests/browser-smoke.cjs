@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v13-warehouse-import');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v14-warehouse-reconciliation');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -274,6 +274,26 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('.collection-alerts .collection-row').filter({hasText:'مشتری وارداتی ساختگی'}).waitFor();
     await upload();
     assert.equal(await page.evaluate(()=>LD.db.list('csLots').filter(l=>l.code==='1234').length),1);
+    // Legacy rated record: the report changes physical quantities only.
+    const oldFinancial=await page.evaluate(()=>{
+      const l=LD.db.list('csLots').find(l=>l.code==='1234');
+      LD.db.put('csLots',{id:l.id,stockOnly:false,weightKg:100,cartons:10,rate:123});
+      return {fee:LD.fin.lotFee(LD.db.get('csLots',l.id)).fee,transactions:JSON.stringify(LD.db.list('transactions'))};
+    });
+    await upload();
+    const result=await page.evaluate(()=>{
+      const l=LD.db.list('csLots').find(l=>l.code==='1234'),g=LD.fin.coldstoreCollection().find(g=>g.code==='1234');
+      return {weight:l.weightKg,physical:LD.fin.activeLots().find(x=>x.id===l.id).weightKg,fee:LD.fin.lotFee(l).fee,transactions:JSON.stringify(LD.db.list('transactions')),alert:g.alert,ratio:g.ratio,needsFee:g.needsFee};
+    });
+    assert.deepEqual(result,{weight:100,physical:40,fee:oldFinancial.fee,transactions:oldFinancial.transactions,alert:true,ratio:.6,needsFee:true});
+    await page.getByText('موجودی گزارش؛ تطبیق مالی',{exact:true}).waitFor();
+    await page.getByRole('row').filter({hasText:'موجودی گزارش؛ تطبیق مالی'}).first().click();
+    // The warehouse record remains read-only; the financial form uses the original record.
+    await page.getByRole('button',{name:'مشاهده / ویرایش اطلاعات مالی'}).waitFor();
+    await page.getByRole('button',{name:'مشاهده / ویرایش اطلاعات مالی'}).click();
+    await page.locator('.modal-back').waitFor();
+    await page.getByRole('button',{name:'انصراف',exact:true}).click();
+    console.log(engine+' rated contract physical reconciliation and financial preservation validated offline');
     console.log(engine+' dual warehouse import, preview, dedupe and 60% alert validated offline');
     assert.equal(errors.length,0,errors.join('\n'));
     console.log(engine+' browser smoke passed (desktop, mobile widths, form, report, offline; synthetic only).');
