@@ -335,3 +335,70 @@ test('annual tariff settings form rejects duplicates and never changes recorded 
   assert.ok(F.validate('csLots',{...l,basis:'carton'}));
   assert.equal(F.validate('csLots',{...l,inDate:J.toISO(1406,7,1),appleTariffYear:null,appleGrade:null}),null);
 });
+
+test('collection alert: exact half exempt; cumulative partial releases trigger only above half',()=>{
+  const {F,d,lot}=fixture();
+  assert.equal(F.saveRecord('csLots',lot({id:undefined,code:'A',cartons:100,weightKg:100})),null);
+  const id=d.csLots[0].id, key=F.coldstoreCollection()[0].key;
+  for(const [cartons,weightKg,expected] of [[25,25,false],[25,25,false],[1,0.01,true],[49,49.99,true]]) {
+    assert.equal(F.exitLot(id,{outDate:'2026-12-02',cartons,weightKg}),null);
+    const g=F.coldstoreCollection()[0];assert.equal(g.key,key);assert.ok(Math.abs(g.initial-100)<1e-9);assert.equal(g.alert,expected);
+  }
+  assert.equal(F.coldstoreCollection()[0].ratio,1);
+});
+test('collection groups partitions of same contract; separate contracts and seasons remain separate',()=>{
+  const {F,d,lot}=fixture();
+  d.csLots=[lot({id:'a',code:'A',weightKg:100,outDate:'2026-12-01'}),
+    lot({id:'b',code:'A',partition:'2',weightKg:100}),lot({id:'c',code:'B',weightKg:30,outDate:'2026-12-01'}),
+    lot({id:'d',code:'A',inDate:'2025-11-01',weightKg:10,outDate:'2025-11-30'})];
+  const gs=F.coldstoreCollection(), current=gs.find(g=>g.code==='A'&&g.year===1405);
+  assert.equal(gs.length,3);assert.equal(current.ratio,.5);assert.equal(current.alert,false);
+  assert.equal(gs.filter(g=>g.alert).length,2);
+});
+test('collection: only full allocated rent received settles; other contract, service, future, pending excluded',()=>{
+  const {F,d,lot,tx}=fixture();d.csLots=[lot({code:'A',outDate:'2026-12-01'}),lot({id:'b',code:'B',outDate:'2026-12-01'})];
+  const key=F.coldstoreCollection().find(g=>g.code==='A').key;
+  const categoryId=d.categories.find(c=>c.unitId==='coldstore'&&c.name==='کرایه نگهداری').id;
+  const service=d.categories.find(c=>c.unitId==='coldstore'&&c.name==='خدمات بارگیری').id;
+  const payment=(v={})=>tx({unitId:'coldstore',personId:'p',categoryId,csContractKey:key,...v});
+  d.transactions=[payment({amount:400}),payment({amount:9999,categoryId:service}),payment({amount:9999,date:'2027-01-01'}),
+    payment({amount:9999,personId:'other'}),payment({amount:9000,csContractKey:''}),payment({amount:500,type:'expense'})];
+  d.cheques=[{direction:'in',status:'pending',unitId:'coldstore',personId:'p',categoryId,csContractKey:key,amount:600,dueDate:'2026-12-10'}];
+  let g=F.coldstoreCollection().find(g=>g.code==='A');
+  assert.equal(g.paid,400);assert.equal(g.balance,600);assert.ok(g.alert&&g.unallocated);
+  d.cheques[0].status='cleared';d.cheques[0].clearedDate='2026-12-10';
+  g=F.coldstoreCollection().find(g=>g.code==='A');
+  assert.equal(g.paid,1000);assert.equal(g.alert,false);
+  assert.ok(F.coldstoreCollection().find(g=>g.code==='B').alert);
+  d.cheques[0].status='bounced';assert.ok(F.coldstoreCollection().find(g=>g.code==='A').alert);
+  assert.ok(F.saveRecord('transactions',payment({personId:'other'})));
+});
+test('collection: imported initial and remainder used, complete exits retained and verified full fee required',()=>{
+  const {LD,F,d,tx,changes}=fixture();
+  const report={date:'2026-12-01',rows:[row({kgLeft:49,kgOut:51,boxLeft:4,boxOut:6}),row({contract:'222',kgLeft:0,kgOut:100,boxLeft:0,boxOut:10})]};
+  LD.coldstoreImport.applyReport(report,false);
+  assert.equal(d.csLots.length,2);assert.equal(F.activeLots().length,1);
+  let g=F.coldstoreCollection().find(g=>g.code==='123');
+  assert.equal(g.ratio,.51);assert.equal(g.fee,null);assert.ok(g.alert);
+  assert.equal(F.coldstoreCollection().find(g=>g.code==='222').ratio,1);
+  assert.ok(F.setCollectionFee(g.key,g.fingerprint,''));
+  assert.ok(F.setCollectionFee(g.key,'stale',1000));
+  assert.equal(F.setCollectionFee(g.key,g.fingerprint,1000),null);
+  const categoryId=d.categories.find(c=>c.unitId==='coldstore'&&c.name==='کرایه نگهداری').id;
+  d.transactions=[tx({unitId:'coldstore',categoryId,personId:g.personId,csContractKey:g.key,amount:999})];
+  g=F.coldstoreCollection().find(g=>g.code==='123');assert.equal(g.balance,1);assert.ok(g.alert);
+  d.transactions[0].amount=1000;assert.equal(F.coldstoreCollection().find(g=>g.code==='123').alert,false);
+  const before=plain(d), count=changes.length;F.coldstoreCollection();assert.deepEqual(plain(d),before);assert.equal(changes.length,count);
+  LD.coldstoreImport.applyReport({...report,date:'2026-12-02'},false);
+  assert.equal(F.coldstoreCollection().find(g=>g.code==='123').alert,false);
+  LD.coldstoreImport.applyReport({date:'2026-12-03',rows:[row({kgLeft:40,kgOut:60,boxLeft:4,boxOut:6})]},false);
+  g=F.coldstoreCollection().find(g=>g.code==='123');assert.ok(g.alert);assert.equal(g.fee,null);
+  assert.equal(F.customerStatement(g.personId).fees,0);
+});
+test('collection: unknown weight never implies overdue, old unnumbered split marked uncertain, no silent migration',()=>{
+  const {F,d,lot}=fixture();
+  d.csLots=[lot({id:'a',weightKg:60,outDate:'2026-12-01'}),lot({id:'b',weightKg:40}),lot({id:'c',code:'X',weightKg:0,basis:'carton',outDate:'2026-12-01'})];
+  const before=plain(d), gs=F.coldstoreCollection();assert.deepEqual(plain(d),before);
+  const g=gs.find(g=>g.legacy);assert.equal(g.ratio,.6);assert.ok(g.review&&g.alert);assert.equal(g.balance,null);
+  assert.ok(gs.find(g=>g.code==='X').weightUnknown);assert.equal(gs.find(g=>g.code==='X').alert,false);
+});

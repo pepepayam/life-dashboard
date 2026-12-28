@@ -152,6 +152,7 @@
           ui.kpi('مطالبات از مشتریان', LD.money(LD.sum(recv, (r) => r.balance), true), null, 'bad'),
           ui.kpi('سود سردخانه این ماه', LD.money(p.net, true), 'درآمد ' + LD.money(p.income, true), p.net >= 0 ? 'good' : 'bad')));
 
+      el.append(LD.coldstoreCollectionPanel());
       if (tab === 'stock') {
         const byRoom = LD.groupBy(active, (l) => l.room || 'بدون اتاق');
         const rs = rooms();
@@ -231,7 +232,7 @@
         entries.push(['csLots',patch]);
         continue;
       }
-      if (!left) continue;
+      if (!left && !r.kgIn && !r.boxIn) continue;
       let pid = made.get(r.name);
       if (!pid) {
         const people = LD.db.list('people').filter(p=>LD.normalize(p.name)===r.name);
@@ -241,7 +242,7 @@
         made.set(r.name,pid);
       }
       st.add++;
-      entries.push(['csLots',{ personId:pid, code:r.contract, partition:r.partition, cartons:r.boxLeft, weightKg:r.kgLeft, inCartons:r.boxIn, inKg:r.kgIn, importKey:k, reportDate:rep.date, stockOnly:true, product:'سیب', inDate:rep.date, basis:'kg', billing:'monthly', rate:0, note:'صرفاً موجودی گزارش؛ تاریخ ورود واقعی و کرایه نامشخص' }]);
+      entries.push(['csLots',{ personId:pid, code:r.contract, partition:r.partition, cartons:left?r.boxLeft:r.boxIn, weightKg:left?r.kgLeft:r.kgIn, inCartons:r.boxIn, inKg:r.kgIn, outDate:left?undefined:rep.date, importKey:k, reportDate:rep.date, stockOnly:true, product:'سیب', inDate:rep.date, basis:'kg', billing:'monthly', rate:0, note:'صرفاً موجودی گزارش؛ تاریخ ورود واقعی و کرایه نامشخص' }]);
     }
     // Missing rows are not proof of exit. No mutations until every row has passed.
     if (!dry) LD.db.putMany(entries);

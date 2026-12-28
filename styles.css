@@ -684,3 +684,14 @@ input.invalid { border-color: var(--bad); }
   .mobile-bar-value.negative { color:var(--bad); }
   .balance-link { min-height:44px; display:flex; align-items:center; }
 }
+
+/* Coldstore collection reminders: readable in both themes and narrow screens. */
+.collection-alerts { border-inline-start: 4px solid var(--warn); }
+.collection-alerts .card-head { flex-wrap: wrap; justify-content: space-between; }
+.collection-list { display: grid; gap: 10px; }
+.collection-row { border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; overflow-wrap: anywhere; }
+.collection-title, .collection-progress { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.collection-progress { margin: 10px 0 5px; font-size: .85rem; }
+.collection-row p { margin: 8px 0; }
+.collection-row .btn-row { flex-wrap: wrap; }
+.collection-row button { min-height: 44px; }

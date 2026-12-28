@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v11-mobile-first');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v12-coldstore-collection');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.
@@ -214,6 +214,24 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.getByText('کرایه دوره: ۸۰۰,۰۰۰ تومان؛ ۳ روز اضافه: ۱۵,۰۰۰ تومان؛ جمع: ۸۱۵,۰۰۰ تومان',{exact:true}).waitFor();
     await page.evaluate(()=>LD.checkpoint());
     console.log(engine+' seasonal tariff form, Nowruz split, exact daily fee and offline save validated');
+    // Collection card, same-contract receipt allocation, and full-payment closure offline.
+    await page.locator('.collection-alerts .collection-row').filter({hasText:'مشتری دوره‌ای ساختگی'}).waitFor();
+    await page.locator('.collection-alerts').getByRole('button',{name:'ثبت دریافت',exact:true}).click();
+    await page.getByRole('button',{name:'نمای همه فیلدها',exact:true}).click();
+    assert.equal(await fld('csContractKey').locator('select').inputValue(),await page.evaluate(()=>LD.fin.coldstoreCollection()[0].key));
+    await fld('amount').locator('input').fill('۸۱۴۹۹۹');
+    await page.getByRole('button',{name:'ذخیره',exact:true}).click();
+    await page.locator('.modal-back').waitFor({state:'detached'});
+    assert.equal(await page.evaluate(()=>LD.fin.coldstoreCollection()[0].balance),1);
+    await page.locator('.collection-alerts').getByRole('button',{name:'ثبت دریافت',exact:true}).click();
+    await page.getByRole('button',{name:'نمای همه فیلدها',exact:true}).click();
+    assert.equal(await fld('amount').locator('input').inputValue(),'۱');
+    await page.getByRole('button',{name:'ذخیره',exact:true}).click();
+    await page.locator('.modal-back').waitFor({state:'detached'});
+    await page.locator('.collection-alerts').getByText('موردی برای پیگیری دریافت ثبت نشده است.',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>LD.fin.coldstoreCollection()[0].alert),false);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    console.log(engine+' coldstore full payment alert and allocation validated offline');
     // Mobile café: switch staged/all view without losing values, save in offline mode.
     await page.getByRole('button',{name:'بیشتر',exact:true}).click();
     await page.locator('#nav .nav-link[data-nav="cafe"]').click();

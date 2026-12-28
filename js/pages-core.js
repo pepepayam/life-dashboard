@@ -73,6 +73,33 @@ LD.pages = LD.router.pages;
     return page;
   };
 
+  // Visible on the main dashboard and the coldstore page; no notification permission needed.
+  LD.coldstoreCollectionPanel = () => {
+    const groups=F.coldstoreCollection(), due=groups.filter(g=>g.alert), unknown=groups.filter(g=>g.weightUnknown);
+    const cat=LD.db.list('categories').find(c=>c.unitId==='coldstore'&&c.type==='income'&&LD.normalize(c.name)==='کرایه نگهداری');
+    const verify=g=>ui.form({title:'تطبیق مبلغ کامل حق‌الحفاظ',fields:[{k:'amount',label:'کل مبلغ واقعی قرارداد (تومان)',type:'money',required:true}],
+      value:{amount:g.manualFee??''},extra:()=>h('p.small.muted','این مبلغ باید از قرارداد یا صورت‌حساب واقعی تأیید شود. فقط برای هشدار استفاده می‌شود و درآمد یا کرایه حسابداری ثبت نمی‌کند.'),
+      onSave:v=>{const e=F.setCollectionFee(g.key,g.fingerprint,v.amount);if(e){LD.toast(e,'warn');return false;}LD.toast('مبلغ تطبیق داده شد');LD.router.refresh();}});
+    const label=g=>[F.personName(g.personId),g.code?'قرارداد '+LD.faNum(g.code):g.lots[0].product||'محموله',LD.faNum(g.year)+'–'+LD.faNum(g.year+1)].join(' · ');
+    return h('section.collection-alerts.card',{'aria-label':'هشدار حق‌الحفاظ سردخانه'},
+      h('div.card-head',h('h3','هشدار حق‌الحفاظ سردخانه'),ui.badge(LD.faNum(due.length)+' مورد',due.length?'bad':'good')),
+      h('div.card-body',h('p.small.muted','فقط خروج تجمعی بیش از نصف وزن اولیه قرارداد؛ خروج دقیقاً ۵۰٪ مشمول هشدار نیست.'),
+        due.length?h('div.collection-list',due.map(g=>h('article.collection-row',
+          h('div.collection-title',h('b',label(g)),ui.badge(g.review?'نیازمند تطبیق':'پیگیری دریافت',g.review?'warn':'bad')),
+          h('div.collection-progress',h('span','خروج '+LD.fmt(g.ratio*100,3)+'٪'),h('span.muted','مانده '+LD.fmt(g.remaining,3)+' کیلوگرم')),
+          h('div.progress.warn',h('span',{style:{width:Math.min(100,g.ratio*100)+'%'}})),
+          h('p.small', 'ورود '+LD.fmt(g.initial,3)+' · خروج '+LD.fmt(g.released,3)+' کیلوگرم'),
+          h('p',g.balance===null?'مبلغ حق‌الحفاظ نیازمند تطبیق است.':'حق‌الحفاظ '+LD.money(g.fee)+' · دریافت '+LD.money(g.paid)+' · مانده '+LD.money(g.balance)+' تومان'+(g.manualFee!==null?' (مبلغ تأییدشده دستی)':'')),
+          g.legacy?h('p.small.muted','محموله‌های قدیمی بدون کد با مشخصات یکسان؛ گروه‌بندی نیازمند بررسی است.'):null,
+          g.unallocated?h('p.small.muted','دریافت بدون قرارداد وجود دارد؛ قبل از دریافت دوباره، تراکنش‌ها را تطبیق دهید.'):null,
+          h('div.btn-row',h('button.btn.sm',{disabled:!LD.db.get('people',g.personId),onclick:()=>LD.pages.coldstore.statement(g.personId)},'صورت‌حساب مشتری'),
+            g.needsFee?h('button.btn.sm',{onclick:()=>verify(g)},'تطبیق مبلغ کامل'):null,
+            cat?h('button.btn.sm.primary',{onclick:()=>LD.pages.transactions.edit({type:'income',unitId:'coldstore',categoryId:cat.id,personId:g.personId,csContractKey:g.key,amount:g.balance===null||g.unallocated?'':g.balance,desc:'دریافت کرایه نگهداری — '+label(g)})},'ثبت دریافت'):null)))):h('p','موردی برای پیگیری دریافت ثبت نشده است.'),
+        groups.some(g=>g.exceeded&&g.manualFee!==null&&!g.alert)?h('details',h('summary','قراردادهای تطبیق‌شده و پرداخت کامل'),groups.filter(g=>g.exceeded&&g.manualFee!==null&&!g.alert).map(g=>h('div.collection-row',h('p',label(g)+' — '+LD.money(g.fee)+' تومان'),h('button.btn.sm',{onclick:()=>verify(g)},'بازبینی مبلغ کامل')))):null,
+        unknown.length?h('p.small.muted',LD.faNum(unknown.length)+' قرارداد با وزن نامشخص یا ناسازگار؛ درصد خروج قابل محاسبه نیست.'):null,
+        h('a.link',{href:'#/coldstore'},'مشاهده سردخانه')));
+  };
+
   /* ---------- داشبورد ---------- */
   LD.pages.dashboard = {
     title: 'داشبورد',
@@ -110,6 +137,7 @@ LD.pages = LD.router.pages;
           h('a.quick-action',{href:'#/reports'},ui.icon('report'),h('span','گزارش‌ها'))),
         h('div.mobile-business-links',h('a',{href:'#/coldstore'},ui.icon('box'),h('span','سردخانه')),h('a',{href:'#/cafe'},ui.icon('cup'),h('span','کافه'))));
 
+      if(unit==='all'||unit==='coldstore')el.append(LD.coldstoreCollectionPanel());
       const issues=F.audit(); if(issues.length)el.append(h('details.audit-panel',h('summary',LD.faNum(issues.length)+' مورد نیازمند تطبیق مالی'),h('ul',issues.map(x=>h('li',x)))));
       const grid=h('div.dashboard-grid'); el.append(grid);
       const trend=h('div');
@@ -158,10 +186,11 @@ LD.pages = LD.router.pages;
     { k: 'toAmount', label: 'مقدار به واحد حساب مقصد', type: 'number', clearOn: ['toAccountId', 'type'], show: (v) => v.type === 'transfer' && F.isForeign(v.toAccountId), half: true },
     { k: 'projectId', label: 'پروژه (اختیاری)', type: 'ref', ref: 'projects', half: true, empty: '—' },
     { k: 'personId', label: 'شخص / مشتری (اختیاری)', type: 'ref', ref: 'people', half: true, empty: '—' },
+    { k: 'csContractKey', label: 'قرارداد سردخانه (تخصیص حق‌الحفاظ)', type: 'select', empty: 'بدون تخصیص', show:v=>F.coldstoreRentPayment(v), deps:['personId','unitId','type','categoryId'], clearOn:['personId','unitId','type','categoryId'], options:v=>F.coldstoreCollection().filter(g=>g.personId===v.personId).map(g=>[g.key,(g.code?'قرارداد '+LD.faNum(g.code):g.lots[0].product||'محموله')+' — فصل '+LD.faNum(g.year)+' — '+LD.fmt(g.initial,3)+' کیلوگرم']) },
     { k: 'desc', label: 'شرح', type: 'text' },
     { k: 'tags', label: 'برچسب‌ها', type: 'tags' },
   ];
-  const txPage = LD.crud({ col: 'transactions', title: 'تراکنش‌ها', single: 'تراکنش', fields: txFields, steps:[{title:'مبلغ و تاریخ',keys:['type','amount','date','unitId']},{title:'حساب و دسته',keys:['categoryId','accountId','accountAmount','toAccountId','toAmount']},{title:'جزئیات اختیاری',keys:['projectId','personId','desc','tags']}], defaults: () => ({ type: 'expense', date: LD.todayISO(), unitId: LD.unit() === 'all' ? 'personal' : LD.unit() }) });
+  const txPage = LD.crud({ col: 'transactions', title: 'تراکنش‌ها', single: 'تراکنش', fields: txFields, steps:[{title:'مبلغ و تاریخ',keys:['type','amount','date','unitId']},{title:'حساب و دسته',keys:['categoryId','accountId','accountAmount','toAccountId','toAmount']},{title:'جزئیات اختیاری',keys:['projectId','personId','csContractKey','desc','tags']}], defaults: () => ({ type: 'expense', date: LD.todayISO(), unitId: LD.unit() === 'all' ? 'personal' : LD.unit() }) });
   txPage.render = (el) => {
     const st = JSON.parse(LD.viewState.get('ld.txf') || '{"period":"month","type":"","q":""}');
     const save = () => LD.viewState.set('ld.txf', JSON.stringify(st));
@@ -279,6 +308,7 @@ LD.pages = LD.router.pages;
       { k: 'bank', label: 'بانک', half: true },
       { k: 'unitId', label: 'واحد', type: 'select', options: units, half: true },
       { k: 'categoryId', label: 'دسته (برای سود و زیان)', type: 'ref', ref: 'categories', filter: (c, v) => c.unitId === v.unitId && c.type === (v.direction === 'in' ? 'income' : 'expense'), deps: ['unitId', 'direction'], half: true, empty: 'بدون دسته' },
+      { k: 'csContractKey', label: 'قرارداد سردخانه (تخصیص حق‌الحفاظ)', type: 'select', empty: 'بدون تخصیص', show:v=>F.coldstoreRentPayment({...v,type:v.direction==='in'?'income':'expense'}), deps:['personId','unitId','direction','categoryId'], clearOn:['personId','unitId','direction','categoryId'], options:v=>F.coldstoreCollection().filter(g=>g.personId===v.personId).map(g=>[g.key,(g.code?'قرارداد '+LD.faNum(g.code):g.lots[0].product||'محموله')+' — فصل '+LD.faNum(g.year)+' — '+LD.fmt(g.initial,3)+' کیلوگرم']) },
       { k: 'accountId', label: 'حساب', type: 'ref', ref: 'accounts', half: true, empty: '—' },
       { k: 'projectId', label: 'پروژه', type: 'ref', ref: 'projects', half: true, empty: '—' },
       { k: 'status', label: 'وضعیت', type: 'select', options: Object.entries(STATUS).map(([k, v]) => [k, v[0]]), half: true },

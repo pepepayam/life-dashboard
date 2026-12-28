@@ -59,6 +59,12 @@ LD.fin = {
   saveRecord(col, v) {
     const error = this.validate(col, v); if (error) return error;
     const record = { ...v };
+    if (col === 'csLots' && !record.id && !record.code && !record.importKey) record.exitGroupId = LD.uid();
+    if (['transactions','cheques'].includes(col) && record.csContractKey) {
+      const payment = col==='cheques'?{...record,type:record.direction==='in'?'income':'expense'}:record;
+      if (!this.coldstoreRentPayment(payment)) record.csContractKey='';
+      else if (!LD.state.data.csLots.some(l=>l.personId===record.personId && this.coldstoreContractKey(l)===record.csContractKey)) return 'قرارداد تخصیص‌یافته معتبر نیست؛ قرارداد را دوباره انتخاب کنید';
+    }
     if (col === 'transactions') {
       if (!this.isForeign(record.accountId)) record.accountAmount = null;
       if (record.type !== 'transfer') { record.toAccountId = ''; record.toAmount = null; }
@@ -91,7 +97,11 @@ LD.fin = {
     if (c === lc && w === lw) LD.db.put('csLots', { id, outDate: v.outDate });
     else {
       if (l.basis === 'fixed') return 'خروج جزئی با کرایه ثابت نیازمند تعیین کرایه دستی است';
-      LD.db.putMany([['csLots', { ...l, id: undefined, createdAt: undefined, cartons: c, weightKg: w, outDate: v.outDate }], ['csLots', { id, cartons: lc-c, weightKg: lw-w }]]);
+      const key=this.coldstoreContractKey(l);
+      const uniqueLegacy=key&&!l.code&&!l.exitGroupId&&LD.state.data.csLots.filter(x=>this.coldstoreContractKey(x)===key).length===1;
+      // Keep old receipt keys stable; a legacy group already allocated stays legacy.
+      const exitGroupId=l.exitGroupId || (uniqueLegacy&&!LD.state.data.transactions.some(t=>t.csContractKey===key)&&!LD.state.data.cheques.some(t=>t.csContractKey===key)?id:undefined);
+      LD.db.putMany([['csLots', { ...l, exitGroupId, id: undefined, createdAt: undefined, cartons: c, weightKg: w, outDate: v.outDate }], ['csLots', { id, exitGroupId, cartons: lc-c, weightKg: lw-w }]]);
     }
     return null;
   },
@@ -124,7 +134,7 @@ LD.fin = {
       out.push({ src: 'cafe', id: s.id, date: s.date, type: 'income', amount: amt, unitId: 'cafe', categoryId: saleCat && saleCat.id, accountId: s.accountId, desc: 'فروش روزانه کافه', tags: [] });
     }
     for (const c of d.cheques) if (c.status === 'cleared') {
-      out.push({ src: 'cheque', id: c.id, date: c.clearedDate || c.dueDate, type: c.direction === 'in' ? 'income' : 'expense', amount: Number(c.amount) || 0, unitId: c.unitId, categoryId: c.categoryId, accountId: c.accountId, personId: c.personId, projectId: c.projectId, desc: 'چک ' + (c.number || '') + ' ' + (c.desc || ''), tags: [] });
+      out.push({ src: 'cheque', id: c.id, date: c.clearedDate || c.dueDate, type: c.direction === 'in' ? 'income' : 'expense', amount: Number(c.amount) || 0, unitId: c.unitId, categoryId: c.categoryId, accountId: c.accountId, personId: c.personId, csContractKey:c.csContractKey, projectId: c.projectId, desc: 'چک ' + (c.number || '') + ' ' + (c.desc || ''), tags: [] });
     }
     return out;
   },
@@ -277,6 +287,72 @@ LD.fin = {
     const months = lot.billing === 'daily' ? days / 30 : Math.max(1, Math.ceil(days / 30));
     const qty = lot.basis === 'carton' ? Number(lot.cartons) || 0 : lot.basis === 'fixed' ? 1 : Number(lot.weightKg) || 0;
     return { days, months, fee: Math.round((Number(lot.rate) || 0) * qty * months) };
+  },
+  // Collection is a separate alert, not an accounting or stock adjustment.
+  coldstoreContractKey(l) {
+    const season = this.seasonBounds(l.inDate);
+    if (!season || !l.personId) return null;
+    const prefix = [l.personId, season.year];
+    const code = LD.normalize(l.code || '');
+    if (code) return JSON.stringify([...prefix, 'code', code]);
+    if (l.exitGroupId) return JSON.stringify([...prefix, 'lot', l.exitGroupId]);
+    // Old splits have no parent id. Match only the exact historical signature.
+    return JSON.stringify([...prefix, 'legacy', l.inDate, l.partition||'', l.product||'', l.variety||'', l.room||'', l.basis||'']);
+  },
+  coldstoreRentPayment(t) {
+    const c = LD.db.get('categories', t.categoryId);
+    return t.type === 'income' && t.unitId === 'coldstore' && !!t.personId &&
+      c?.unitId === 'coldstore' && c.type === 'income' && LD.normalize(c.name) === 'کرایه نگهداری';
+  },
+  coldstoreCollection(asOf = LD.todayISO()) {
+    if (!this.validDate(asOf)) return [];
+    const groups = new Map();
+    for (const l of LD.state.data.csLots) {
+      if (!this.validDate(l.inDate) || l.inDate > asOf || (l.reportDate && l.reportDate > asOf)) continue;
+      const key = this.coldstoreContractKey(l);
+      if (!key) continue;
+      if (!groups.has(key)) groups.set(key, {key, personId:l.personId, code:LD.normalize(l.code||''), year:this.seasonBounds(l.inDate).year, lots:[]});
+      groups.get(key).lots.push(l);
+    }
+    const payments = this.flows().filter(t=>this.coldstoreRentPayment(t) && this.validDate(t.date) && t.date<=asOf && this.positive(t.amount));
+    return [...groups.values()].map(g=>{
+      let initial=0, released=0, fee=0, weightUnknown=false, feeUnknown=false;
+      const legacy = JSON.parse(g.key)[2]==='legacy' && g.lots.length>1;
+      for (const l of g.lots) {
+        const closed = !!l.outDate && this.validDate(l.outDate) && l.outDate<=asOf;
+        const w = Number(l.weightKg);
+        const total = l.stockOnly ? Number(l.inKg) : w;
+        if (!this.positive(total) || !this.nonnegative(l.weightKg) || l.weightKg==null || l.weightKg==='' ||
+            (l.outDate && (!this.validDate(l.outDate)||l.outDate<l.inDate)) || (!closed && w>total)) weightUnknown=true;
+        else { initial+=total; released+=closed?total:total-w; }
+        const f=this.lotFee(l,asOf);
+        const rateKnown=l.billing==='seasonal'?this.validSeasonRates(l):l.rate!=null&&l.rate!==''&&this.nonnegative(l.rate);
+        if(l.stockOnly || f.invalid || !rateKnown || !Number.isSafeInteger(f.fee) || f.fee<0) feeUnknown=true;
+        else fee+=f.fee;
+      }
+      if (!Number.isSafeInteger(fee)) feeUnknown=true;
+      const paid=LD.sum(payments.filter(t=>t.personId===g.personId&&t.csContractKey===g.key),t=>t.amount);
+      const unallocated=payments.some(t=>t.personId===g.personId&&(!t.csContractKey||!groups.has(t.csContractKey)));
+      // Numeric tolerance only removes binary floating-point noise at exactly half.
+      const exceeded=!weightUnknown && initial>0 && released-initial/2>Number.EPSILON*Math.max(1,initial)*8;
+      // A summary import may lack a tariff. Only a user-verified full fee can resolve that.
+      const fingerprint=JSON.stringify(g.lots.map(l=>[l.id,l.weightKg,l.inKg,l.outDate||'',l.partition||'']).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+      const verified=g.lots.map(l=>l.collectionFee).filter(v=>v&&v.key===g.key&&v.fingerprint===fingerprint&&typeof v.amount==='number'&&this.whole(v.amount));
+      const needsFee=feeUnknown||legacy;
+      const manualFee=needsFee&&verified.length&&verified.every(v=>v.amount===verified[0].amount)?verified[0].amount:null;
+      const fullFee=needsFee?manualFee:fee;
+      const balance=fullFee===null?null:Math.max(0,fullFee-paid);
+      const review=weightUnknown||(needsFee&&manualFee===null)||(unallocated&&balance!==0);
+      return {...g,initial,released,remaining:initial-released,ratio:initial?released/initial:0,fee:fullFee,manualFee,needsFee,fingerprint,paid,balance,weightUnknown,legacy,unallocated,exceeded,review,alert:exceeded&&(balance===null||balance>0)};
+    }).sort((a,b)=>b.ratio-a.ratio);
+  },
+  setCollectionFee(key, fingerprint, amount) {
+    const g=this.coldstoreCollection().find(g=>g.key===key);
+    if (!g||!g.needsFee||g.weightUnknown||g.fingerprint!==fingerprint) return 'اطلاعات قرارداد تغییر کرده است؛ دوباره بررسی کنید';
+    if (amount===''||amount==null||!this.whole(amount)) return 'مبلغ کامل حق‌الحفاظ را به تومان و غیرمنفی وارد کنید';
+    const ordered=g.lots.slice().sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+    LD.db.putMany(ordered.map((l,i)=>['csLots',{id:l.id,collectionFee:i===0?{key,fingerprint,amount:Number(amount)}:null}]));
+    return null;
   },
   customerStatement(personId) {
     const lots = LD.state.data.csLots.filter((l) => l.personId === personId);
