@@ -7,7 +7,7 @@ const MIME = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset
 const STATIC = new Set(['index.html','styles.css','sw.js','manifest.webmanifest','apple-touch-icon.png','icon.svg','icon-192.png','icon-512.png','icon-maskable.png',
   ...fs.readdirSync(path.join(ROOT,'js')).filter(x=>/^[a-z-]+\.js$/.test(x)).map(x=>'js/'+x)]);
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'self'; manifest-src 'self'";
-function createPreview({assistantHandler=null}={}){
+function createPreview({assistantHandler=null,assetTransform=null}={}){
   return http.createServer((req,res)=>{
     const host=req.headers.host||'';
     if(!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)){res.writeHead(403);return res.end('Local preview only');}
@@ -24,6 +24,7 @@ function createPreview({assistantHandler=null}={}){
         // Trial never loads third-party fonts; unmistakable indicator inside the document.
         body=Buffer.from(body.toString('utf8').replace(/<link[^>]+https:\/\/fonts\.(?:googleapis|gstatic)\.com[^>]*>\n?/g,'').replace('<body>',assistantHandler?'<body data-trial="local" data-assistant-cloud="enabled">':'<body data-trial="local">'));
       }
+      if(assetTransform)body=Buffer.from(assetTransform(name,body));
       res.writeHead(200,{...headers,'Content-Type':MIME[path.extname(file)],'Content-Length':body.length});
       return res.end(req.method==='HEAD'?undefined:body);
     }catch{res.writeHead(404,headers);return res.end();}

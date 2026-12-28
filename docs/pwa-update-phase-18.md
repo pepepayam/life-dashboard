@@ -1,0 +1,7 @@
+# Phase 18 — safe application updates
+- Scope: public application files only. The encrypted life-data repo, real data, credentials and backup history are not touched.
+- The PWA checks the same-origin service worker at launch, on returning to the foreground (throttled), on reconnect, every five minutes while visible, and from Settings. A fully downloaded waiting worker shows a Persian update button; an already-open tab does not reload itself.
+- Explicit activation is allowed only from a window in the application's scope. Before reload the app checks open modal/gate, save/restore state and local encrypted journal durability; a failed checkpoint or concurrent edit stops the reload. Other tabs receive the notice, never an unsolicited reload. Pending offline sync remains journaled and resumes after unlocking.
+- The first upgrade from a version older than 18 requires closing all old tabs/installed windows after saving, then reopening online; old clients cannot render the new notification. Do not clear browser site data. Settings displays release 18.
+- To release future versions, bump the service-worker cache identifier and the display version in js/updates.js together; maintain the static asset list. Rollback point: 5d86bf2bfadce21eac505ca763ad1f1f89f2a627.
+- Test coverage: simulated message scope, offline cache safety, real-browser update with synthetic encrypted records, saved data after reload/offline restart, checkpoint failure, active save and multiple tabs. Browser QA runs on development only.

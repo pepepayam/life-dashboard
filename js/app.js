@@ -341,7 +341,7 @@ LD.app = (() => {
       LD.viewState.set('ld.shared', [q.get('title'), q.get('text')].filter(Boolean).join('\n'));
       history.replaceState(null, '', location.pathname + location.hash);
     }
-    if ('serviceWorker' in navigator && window.isSecureContext && ['http:','https:'].includes(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+    LD.updates.start();
     if(trial()) { if (!window.crypto || !crypto.subtle) return gate(h('p.err','مرورگر رمزنگاری امن ندارد')); if(localStorage.getItem('ld.backend')==='local')unlock(false);else welcome(); return; }
     const previousBackend=localStorage.getItem('ld.backend');
     if(previousBackend && LD.backends[previousBackend]) {
@@ -354,6 +354,6 @@ LD.app = (() => {
     unlock(false);
   }
 
-  return { boot, setTheme, lock, switchStorage, pull, installBtn, quickAdd, closeMenu, trial };
+  return { boot, setTheme, lock, switchStorage, pull, installBtn, quickAdd, closeMenu, trial, isLocking: () => locking };
 })();
 document.addEventListener('DOMContentLoaded', LD.app.boot);

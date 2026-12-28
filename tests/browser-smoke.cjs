@@ -63,7 +63,7 @@ const server=createPreview({assistantHandler:createAssistantHandler({apiKey:'syn
     await page.locator('#nav .nav-link[data-nav="dashboard"]').click();
     console.log(engine+' explicit cloud consent and mocked upstream validated');
     console.log(engine+' local synthetic transaction saved; checking offline cache');
-    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v17-accounting-reconcile');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
+    const cached=await page.evaluate(async()=>{const c=await caches.open('lifedashboard-/-qa-v18-safe-update');return !!(await c.match(location.origin+'/index.html'))&&!!(await c.match(location.origin+'/js/app.js'));});
     assert.equal(cached,true,'offline shell and app script are cached');
     // Stop the actual server, not just Playwright's network emulation (which
     // can bypass service workers in some engines). No HTTP response is possible.

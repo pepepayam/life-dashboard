@@ -32,6 +32,8 @@ jobs:
         env:
           QA_BROWSER: ${{ matrix.browser }}
       - name: Run isolated real-browser QA
-        run: node tests/browser-smoke.cjs
+        run: |
+          node tests/browser-smoke.cjs
+          node tests/browser-update.cjs
         env:
           QA_BROWSER: ${{ matrix.browser }}

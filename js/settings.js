@@ -328,7 +328,11 @@
           h('button.btn', { onclick: () => fileIn('.csv,.txt', importCSV) }, 'ورود از CSV بانک'),
           h('button.btn.danger.ghost', { onclick: async () => { if (await ui.confirm('خروجی JSON رمزگذاری‌نشده است و هر کسی بتواند فایل را بخواند. ادامه می‌دهید؟', 'دانلود')) LD.downloadFile('life-data-' + LD.todayISO() + '.json', JSON.stringify(LD.state.data, null, 1), 'application/json'); } }, 'خروجی JSON (بدون رمز)'))),
         ui.card('ظاهر', h('div.seg', [['auto', 'خودکار'], ['light', 'روشن'], ['dark', 'تیره']].map(([k, l]) => h('button' + ((localStorage.getItem('ld.theme') || 'auto') === k ? '.on' : ''), { onclick: () => { LD.app.setTheme(k); LD.router.refresh(); } }, l)))),
-        h('p.muted.small.center', 'داشبورد زندگی — نسخه ۱٫۰ — همه داده‌ها فقط در فایل رمزگذاری‌شده شما نگه داشته می‌شود.'));
+        ui.card('نسخه برنامه', h('div.set-grid',
+          h('p.small', 'نسخه نصب‌شده: ' + LD.updates.version),
+          h('button.btn', {onclick: async () => {const result=await LD.updates.check(true); LD.toast(result==='ready'?'نسخه جدید آماده است':result==='current'?'نسخه جدیدی پیدا نشد':result==='checking'?'در حال دریافت نسخه…':'بررسی نسخه ممکن نشد؛ اتصال اینترنت را بررسی کنید',result==='unavailable'?'warn':undefined);}}, 'بررسی به‌روزرسانی'),
+          h('p.muted.small','به‌روزرسانی فقط فایل‌های برنامه را تغییر می‌دهد؛ داده‌های رمزدار و نسخه‌های محفوظ باقی می‌مانند.'))),
+        h('p.muted.small.center', 'داشبورد زندگی — همه داده‌ها فقط در فایل رمزگذاری‌شده شما نگه داشته می‌شود.'));
     },
   };
   LD.settingsTools = { parseCSV, anyDate, exportCSV, csvCell };

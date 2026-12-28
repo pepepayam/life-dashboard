@@ -41,17 +41,22 @@ test('actual trial server serves every offline asset and isolates data and netwo
 });
 test('simulated service worker lifecycle, offline shell, sensitive requests and scope isolation',async()=>{
   const origin='https://synthetic.invalid',scope=origin+'/trial/',events={},all=new Map(),network=[];
-  let online=true,claimed=false;
+  let online=true,claimed=false,activated=0;
   const caches={open:async name=>{
     if(!all.has(name))all.set(name,new Map());
     const cache=all.get(name);
     return {addAll:async requests=>{for(const r of requests)cache.set(r.url,'static:'+r.url);},match:async req=>cache.get(typeof req==='string'?req:req.url)};
   },keys:async()=>[...all.keys()],delete:async k=>all.delete(k)};
   all.set('lifedashboard-/trial/-old',new Map());all.set('lifedashboard-/other/-keep',new Map());
-  const self={registration:{scope},location:{origin},addEventListener:(n,f)=>events[n]=f,clients:{claim:()=>{claimed=true;}}};
+  const self={registration:{scope},location:{origin},addEventListener:(n,f)=>events[n]=f,clients:{claim:()=>{claimed=true;}},skipWaiting:async()=>{activated++;}};
   const c=vm.createContext({self,URL,Request,caches,fetch:async(req,opts)=>{network.push([req.url,opts]);if(!online)throw Error('offline');return 'network';}});
   vm.runInContext(src('sw.js'),c);
   for(const name of ['install','activate']){let p;events[name]({waitUntil:v=>p=v});await p;}
+  assert.equal(activated,0,'installation must not force activation');
+  for(const source of [{type:'window',url:origin+'/unrelated/'},{type:'serviceworker',url:scope}])events.message({data:{type:'LD_ACTIVATE_UPDATE'},source,waitUntil:()=>assert.fail('untrusted sender')});
+  events.message({data:{type:'OTHER'},source:{type:'window',url:scope},waitUntil:()=>assert.fail('unrecognized message')});
+  let activation;events.message({data:{type:'LD_ACTIVATE_UPDATE'},source:{type:'window',url:scope},waitUntil:p=>activation=p});await activation;
+  assert.equal(activated,1);
   assert.equal(claimed,true);assert.ok(all.has('lifedashboard-/other/-keep'));assert.ok(!all.has('lifedashboard-/trial/-old'));
   const request=(url,mode='cors',headers=new Headers(),method='GET')=>({url,mode,headers,method});
   const fetchEvent=req=>{let p;events.fetch({request:req,respondWith:v=>p=v});return p;};
@@ -60,5 +65,5 @@ test('simulated service worker lifecycle, offline shell, sensitive requests and 
   assert.equal(await fetchEvent(request(scope+'?text=synthetic','navigate')),'static:'+scope+'index.html');
   assert.equal(network.at(-1)[1].cache,'no-store');
   for(const req of [request(scope+'?code=synthetic','navigate',new Headers({Authorization:'synthetic'})),request(scope+'life-data.ldb'),request(scope+'styles.css?token=synthetic'),request('https://other.invalid/styles.css'),request(scope,'cors',new Headers(),'POST')])assert.equal(fetchEvent(req),undefined);
-  const active=all.get('lifedashboard-/trial/-qa-v17-accounting-reconcile');assert.ok([...active.keys()].every(k=>!k.includes('?')&&!k.includes('.ldb')));
+  const active=all.get('lifedashboard-/trial/-qa-v18-safe-update');assert.ok([...active.keys()].every(k=>!k.includes('?')&&!k.includes('.ldb')));
 });
