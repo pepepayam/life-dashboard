@@ -94,7 +94,7 @@ test('transaction pagination makes more than 500 existing records accessible',as
 });
 test('asset paths and PWA RTL and offline cache preserved, responsive overrides screen-only',()=>{
   const html=source('index.html'),css=source('styles.css'),sw=source('sw.js'),manifest=JSON.parse(source('manifest.webmanifest'));
-  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v24-review-cleanup/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
+  assert.match(html,/lang="fa" dir="rtl"/);assert.equal(manifest.lang,'fa');assert.equal(manifest.dir,'rtl');assert.match(sw,/qa-v25-accounting-reference/);assert.match(sw,/styles.css/);assert.match(css,/@media screen and \(max-width:900px\)/);assert.match(css,/@media print/);assert.match(css,/prefers-reduced-motion/);
 });
 test('dashboard and built-in report routes render using production UI with synthetic data',()=>{
   const {LD,Node}=fixture();
@@ -264,4 +264,12 @@ test('review inbox supports seen, individual archive and restore without changin
  await btn('بایگانی (').click();assert.equal(out.querySelectorAll('.review-item').length,1);
  await btn('باز (').click();assert.match(out.querySelector('.review-item').textContent,/گزارش نامعتبر ساختگی/);
  assert.equal(financial(),before);
+ // Rate-bearing imported summaries are separated but not called reconciled.
+ d.csLots[0].stockOnly=false;
+ const referencePage=new Node('div');LD.pages['coldstore-review'].render(referencePage);
+ await referencePage.querySelectorAll('button').find(b=>b.textContent.startsWith('دفتر قدیمی دارای مرجع')).click();
+ assert.equal(referencePage.querySelectorAll('.review-item').length,1);
+ assert.match(referencePage.querySelector('.review-item').textContent,/دارای مرجع؛ دفتر قدیمی/);
+ assert.ok(referencePage.querySelectorAll('button').some(b=>b.textContent==='صورت‌حساب دفتر قدیمی'));
+ assert.ok(!referencePage.querySelector('.review-item').querySelectorAll('button').some(b=>b.textContent.includes('بایگانی')));
 });

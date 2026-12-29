@@ -226,11 +226,12 @@ LD.app = (() => {
     if(!button||!badge||!LD.state.data)return;
     try{
       const items=LD.fin.coldstoreReviewItems();
-      const count=(LD.coldstore?.splitLegacyReviews(items).active||items).length+(LD.coldstoreUI?.reviewCount()||0);
+      const split=LD.coldstore?.splitLegacyReviews(items);
+      const count=(split?.active||items).length+(LD.coldstoreUI?.reviewCount()||0);
       badge.textContent=LD.faNum(count);badge.hidden=count===0;
       button.classList.toggle('has-review',count>0);
       const title='نیازمند رسیدگی — '+LD.faNum(count)+' مورد';
-      button.setAttribute('aria-label',title);button.title=title;
+      button.setAttribute('aria-label',title);button.title=title+(split?.reference.length?' · دفتر قدیمی دارای مرجع: '+LD.faNum(split.reference.length):'');
     }catch(e){
       badge.textContent='؟';badge.hidden=false;button.classList.add('has-review');
       button.setAttribute('aria-label','نیازمند رسیدگی — خطا در شمارش');

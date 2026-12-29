@@ -246,8 +246,10 @@ LD.coldstore = (() => {
   // The accounting snapshot is an operational source, not a settlement of the
   // old ledger. Archive only duplicate alerts for unpriced historical imports.
   function splitLegacyReviews(items=F.coldstoreReviewItems()){
-    const active=[],covered=[],cache=new Map(),snap=data().settings.csAccountingSnapshot;
+    const active=[],covered=[],reference=[],cache=new Map(),snap=data().settings.csAccountingSnapshot;
     const flows=F.flows(),people=LD.db.list('people');
+    // Identity coverage and exact historical reconciliation are different.
+    // A reference-backed old ledger is NOT a reconciled or settled ledger.
     function coverage(i){
       const g=i.group;
       if(!g||!snap?.productCodes||g.year!==Number(snap.year)||!F.validDate(snap.stockDate)||snap.stockDate>LD.todayISO()||
@@ -262,45 +264,52 @@ LD.coldstore = (() => {
       if(!cache.has(g.year))cache.set(g.year,accounts(g.year));
       const a=cache.get(g.year);
       if(a.kind!=='accounting'||a.unresolved.length)return false;
-      const contract=code(g.code),parts=new Set();
+      const contract=code(g.code),parts=new Set();let exact=true;
       if(!contract||!g.lots.length)return false;
       for(const l of g.lots){
         const part=code(l.partition);
-        if(!part||parts.has(part)||!l.stockOnly||l.warehouseStock||l.collectionFee||
-          !l.importKey||l.importKey!==l.code+'/'+l.partition||l.rate!==0||
+        if(!part||parts.has(part)||l.collectionFee||
+          !l.importKey||l.importKey!==l.code+'/'+l.partition||
           !F.validDate(l.reportDate)||l.reportDate>snap.stockDate||
+          !F.validDate(l.inDate)||l.inDate>snap.stockDate||
+          l.outDate&&(!F.validDate(l.outDate)||l.outDate>snap.stockDate)||
+          l.warehouseStock&&(!F.validDate(l.warehouseStock.date)||l.warehouseStock.date>snap.stockDate)||
           Number(l.importSeason??g.year)!==g.year)return false;
+        if(!l.stockOnly||l.warehouseStock||l.rate!==0)exact=false;
         parts.add(part);
         const matches=a.rows.filter(r=>r.code===part&&norm(r.name)===owner&&
           r.contracts.length===1&&code(r.contracts[0])===contract);
         if(matches.length!==1)return false;
         const r=matches[0];
         if(r.review||r.reserved||r.balance===null||r.fee===null||
-          !r.products.some(p=>norm(p)===norm(l.product))||
           ![r.initial,r.released,r.remaining].every(quantity)||r.initial<=0||
           Math.abs(r.initial-r.released-r.remaining)>0.01||!r.movements?.length)return false;
         const identity=m=>JSON.stringify([String(m.id),m.type,m.date,m.box,m.kg]);
         const movements=new Set(r.movements.map(identity));
-        if(l.importMovements?.some(m=>!movements.has(identity(m))))return false;
-        // For a previous summary with no movements, never accept a decrease
-        // of cumulative intake or known cumulative release.
+        if([...(l.importMovements||[]),...(l.warehouseStock?.movements||[])].some(m=>!movements.has(identity(m))))return false;
+        // Differences in summaries or older tariff/product labels are not
+        // evidence of exact reconciliation. Keep them inspectable separately.
+        if(!r.products.some(p=>norm(p)===norm(l.product)))exact=false;
         if(quantity(l.inKg)&&r.initial+0.01<Number(l.inKg))return false;
         if(!l.outDate&&quantity(l.inKg)&&quantity(l.weightKg)&&
           r.released+0.01<Number(l.inKg)-Number(l.weightKg))return false;
       }
       const reportParts=a.rows.filter(r=>norm(r.name)===owner&&r.contracts.some(c=>code(c)===contract));
-      return reportParts.length===parts.size&&reportParts.every(r=>parts.has(r.code));
+      if(reportParts.length!==parts.size||!reportParts.every(r=>parts.has(r.code)))return false;
+      return exact?'covered':'reference';
     }
     for(const i of items){
-      if(i.reasons.every(r=>r.type==='fee'||r.type==='weight')&&coverage(i))covered.push(i);
+      const kind=i.reasons.every(r=>r.type==='fee'||r.type==='weight')&&coverage(i);
+      if(kind==='covered')covered.push(i);
+      else if(kind==='reference')reference.push(i);
       else active.push(i);
     }
-    return {active,covered};
+    return {active,covered,reference};
   }
   // Review marks are view metadata only. An archive mark cannot exclude an
   // active warning; eligibility is always computed again from actual evidence.
   function reviewInbox(){
-    const {active,covered}=splitLegacyReviews(),snap=data().settings.csAccountingSnapshot,marks=data().settings;
+    const {active,covered,reference}=splitLegacyReviews(),snap=data().settings.csAccountingSnapshot,marks=data().settings;
     let reportRows;
     function decorate(i,isCovered){
       const lots=(i.lotIds||[]).map(id=>LD.db.get('csLots',id)).filter(Boolean).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
@@ -320,7 +329,7 @@ LD.coldstore = (() => {
       return {...i,reviewFingerprint:fingerprint,reviewStatus:status,reviewDate:status?mark.updatedAt:null};
     }
     const a=active.map(i=>decorate(i,false)),c=covered.map(i=>decorate(i,true));
-    return {active:a,covered:c.filter(i=>i.reviewStatus!=='archive'),archived:c.filter(i=>i.reviewStatus==='archive')};
+    return {active:a,covered:c.filter(i=>i.reviewStatus!=='archive'),archived:c.filter(i=>i.reviewStatus==='archive'),reference:reference.map(i=>decorate(i,false))};
   }
   // All-or-nothing: validate the complete selection against current state,
   // including after a sync or a confirmation dialog; do not write stale marks.

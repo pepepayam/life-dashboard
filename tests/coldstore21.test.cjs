@@ -146,12 +146,10 @@ test('only duplicate stock-only alert is archived; report amounts and urgent col
  assert.equal(split.covered.length,1);assert.equal(split.active.length,0);
  assert.equal(r('1').alert,true);assert.equal(r('1').balance,due);assert.equal(JSON.stringify(d),before);
 });
-test('keep alert when source mismatch, missing code, rated lot, independent error or corrected historical movement',()=>{
+test('keep alert when source mismatch, missing code, independent error or corrected historical movement',()=>{
  for(const mutate of [
   f=>{f.d.settings.csAccountingSnapshot.productCodes.rows[0].name='شخص دیگر';},
   f=>{f.d.settings.csAccountingSnapshot.productCodes.rows.pop();},
-  f=>{f.d.csLots[0].stockOnly=false;},
-  f=>{f.d.csLots[0].rate=10;},
   f=>{f.d.csLots[0].reportDate='2026-10-04';},
   f=>{f.d.csLots[0].importMovements[0]={...f.d.csLots[0].importMovements[0],id:'different'};},
   f=>{f.d.csLots[0].warehouseMissing={date:'2026-10-04'};},
@@ -160,7 +158,7 @@ test('keep alert when source mismatch, missing code, rated lot, independent erro
   f=>{f.d.transactions.push({id:'income',type:'income',unitId:'coldstore',personId:'p',amount:500,date:'2026-10-03'});}
  ]){
   const f=duplicateReviewFixture(); mutate(f);
-  const split=f.C.splitLegacyReviews();assert.equal(split.covered.length,0);assert.ok(split.active.length>0);
+  const split=f.C.splitLegacyReviews();assert.equal(split.covered.length,0);assert.equal(split.reference.length,0);assert.ok(split.active.length>0);
  }
 });
 test('previous import failure remains active even when duplicate old contract alerts are archived',()=>{
@@ -206,4 +204,44 @@ test('group archive works for multiple resolved contracts and does not write fin
  assert.equal(i.covered.length,2);assert.equal(C.markReviews(i.covered,'archive'),null);
  assert.equal(C.reviewInbox().archived.length,2);assert.equal(C.reviewInbox().covered.length,0);
  assert.equal(JSON.stringify([d.csLots,d.transactions,d.settings.csAccountingSnapshot]),before);
+});
+
+test('older rated imported records with a complete newer code reference are separate, never archived as reconciled',()=>{
+ const {C,d,r}=duplicateReviewFixture();
+ d.csLots[0].stockOnly=false;d.csLots[0].rate=100;d.csLots[0].product='سیب';
+ d.csLots[0].variety='درجه ۱';
+ d.settings.csWarehouseImportIssue={date:'2026-10-04',message:'خطای ساختگی'};
+ const before=JSON.stringify(d);
+ const i=C.reviewInbox();
+ assert.equal(i.active.length,1);assert.equal(i.active[0].key,'import-issue');
+ assert.equal(i.covered.length,0);assert.equal(i.reference.length,1);assert.equal(i.archived.length,0);
+ assert.notEqual(C.markReviews(i.reference,'archive'),null);
+ assert.equal(JSON.stringify(d),before);assert.equal(r('1').alert,true);assert.equal(r('1').balance,10000);
+});
+test('reference-backed legacy warning reopens when a manual receipt, newer lot, mismatch or incomplete report occurs',()=>{
+ for(const mutate of [
+  f=>{f.d.transactions.push({id:'manual',type:'income',unitId:'coldstore',personId:'p',amount:500,date:'2026-10-04'});},
+  f=>{f.d.csLots[0].reportDate='2026-10-04';},
+  f=>{f.d.csLots[0].importKey='manual';},
+  f=>{f.d.settings.csAccountingSnapshot.productCodes.rows[0].name='دیگر';},
+  f=>{f.d.settings.csAccountingSnapshot.productCodes.rows.pop();},
+  f=>{f.d.csLots[0].warehouseMissing={date:'2026-10-04'};},
+  f=>{f.d.csLots[0].importMovements[0]={...f.d.csLots[0].importMovements[0],id:'changed'};}
+ ]){
+  const f=duplicateReviewFixture();f.d.csLots[0].stockOnly=false;f.d.csLots[0].rate=100;
+  assert.equal(f.C.splitLegacyReviews().reference.length,1);
+  mutate(f);const split=f.C.splitLegacyReviews();assert.equal(split.reference.length,0);assert.ok(split.active.length);
+ }
+});
+test('realistic-size legacy ledger with rate and label differences remains inspectable separately from one genuine open issue',()=>{
+ const {C,d,LD,options}=fixture();
+ const year=1405,name='باغدار آزمایشی';
+ const rows=Array.from({length:141},(_,i)=>({contract:String(Math.min(i+1,129)),partition:String(i+1),name,product:'سیب درجه 1',kgIn:100,kgOut:60,kgLeft:40,boxIn:10,boxOut:6,boxLeft:4,
+  movements:[{id:'in'+i,date:'2026-10-01',type:'ورود',kg:100,box:10},{id:'out'+i,date:'2026-10-02',type:'خروج',kg:60,box:6}]}));
+ d.settings.csAccountingSnapshot={year,stockDate:'2026-10-03',receiptDate:'2026-10-03',receiptFrom:'2026-09-01',options,productCodes:C.reconcileCodes({rows},{rows:[]},options,year),rows:[]};
+ d.csLots=rows.map((r,i)=>({id:'lot'+i,personId:'p',code:r.contract,partition:r.partition,product:'سیب',stockOnly:false,importKey:r.contract+'/'+r.partition,importSeason:year,reportDate:'2026-10-02',inDate:'2026-10-01',weightKg:50,inKg:100,cartons:5,rate:0,basis:'kg',billing:'monthly'}));
+ d.settings.csWarehouseImportIssue={date:'2026-10-04',message:'خطای ساختگی'};
+ const before=JSON.stringify(d),split=C.splitLegacyReviews();
+ assert.equal(split.reference.length,129);assert.equal(split.active.length,1);assert.equal(split.covered.length,0);
+ assert.equal(C.accounts(year).rows.filter(r=>r.alert).length,141);assert.equal(JSON.stringify(d),before);
 });

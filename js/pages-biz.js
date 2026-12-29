@@ -623,7 +623,7 @@
       if(codeUI?.reviewCount())el.append(ui.card('رسیدگی به گزارش کد محصول',h('div',h('p',LD.faNum(codeUI.reviewCount())+' مورد در گزارش کد محصول'),
         ui.table({rows:codeRows,empty:'موارد بدون کد یکتا را در گزارش بررسی کنید',cols:[{label:'کد محصول',get:r=>LD.faNum(r.code)},{label:'فصل',get:r=>LD.faNum(r.year)},{label:'باغدار',get:r=>r.name},{label:'علت',get:r=>[r.boxReview?'تعداد جعبه نامشخص یا اصلاح نیازمند بازبینی':'',...r.issues,r.unknownPaid?'دریافت بدون تفکیک':'',r.fee===null&&!r.reserved?'تعرفه نیازمند تطبیق':''].filter(Boolean).join('؛ ')||'تطبیق گزارش مالی'},{label:'',get:r=>h('div.btn-row',h('button.btn.sm.primary',{disabled:!codeUI.canEditBoxes(r),onclick:()=>codeUI.boxesForm(r)},'اصلاح تعداد جعبه'),h('button.btn.sm',{onclick:()=>codeUI.editCode(r)},'ویرایش کد محصول'))}]})),h('button.btn',{onclick:()=>{sessionStorage.setItem('ld.cstab','codes');LD.router.go('coldstore');}},'مشاهده کدهای محصول')));
       const C=LD.coldstore;
-      let inbox=C?.reviewInbox()||{active:F.coldstoreReviewItems(),covered:[],archived:[]}, mode='active';
+      let inbox=C?.reviewInbox()||{active:F.coldstoreReviewItems(),covered:[],archived:[],reference:[]}, mode='active';
       const search=h('input.search',{type:'search',placeholder:'نام مشتری، قرارداد یا نوع مغایرت…','aria-label':'جستجوی موارد رسیدگی'});
       const list=h('div.review-list');
       const label=i=>i.key==='import-issue'?'آخرین ورود ناموفق گزارش انبار':[
@@ -635,7 +635,7 @@
         if(error)LD.toast(error,'warn');else LD.toast('رسیدگی ثبت شد');
         LD.router.refresh();
       };
-      const filters=h('div.toolbar.review-filters'), summary=h('h2');
+      const filters=h('div.toolbar.review-filters'), summary=h('h2'), sourceNote=h('p.small.muted');
       const mark=async (items,action)=>{
         if(!C)return;
         if(action==='archive'&&items.length>1&&!(await ui.confirm('همه '+LD.faNum(items.length)+' اعلان تطبیق‌یافته بایگانی شوند؟ هیچ مغایرت باز، هشدار مطالبات یا اطلاعات مالی تغییر نمی‌کند.','بایگانی همه',false)))return;
@@ -647,12 +647,13 @@
       };
       const draw=()=>{
         summary.textContent=LD.faNum(inbox.active.length)+' مورد باز دفتر داخلی';
-        filters.replaceChildren(...[['active','باز'],['covered','سوابق تطبیق‌یافته'],['archived','بایگانی']].map(([v,t])=>h('button.btn'+(mode===v?'.primary':''),{type:'button','aria-pressed':String(mode===v),onclick:()=>{mode=v;draw();}},t+' ('+LD.faNum(inbox[v].length)+')')),
+        sourceNote.textContent=mode==='reference'?'این پرونده‌های وارداتی قدیمی در گزارش حسابداری جدید مرجع مشخص دارند، اما مبالغ و موجودی دفتر قدیمی لزوماً تطبیق یا تسویه نشده‌اند. برای وصول از گزارش کد محصول استفاده کنید؛ سوابق قدیمی محفوظ‌اند.':'فقط اعلان‌های تطبیق‌یافته یا دارای مرجع حسابداری جدا می‌شوند؛ بایگانی، هیچ مبلغ، موجودی یا تسویه‌ای را تغییر نمی‌دهد. موارد فاقد مرجع یا دارای مغایرت مستقل همچنان باز هستند.';
+        filters.replaceChildren(...[['active','باز'],['reference','دفتر قدیمی دارای مرجع'],['covered','سوابق تطبیق‌یافته'],['archived','بایگانی']].map(([v,t])=>h('button.btn'+(mode===v?'.primary':''),{type:'button','aria-pressed':String(mode===v),onclick:()=>{mode=v;draw();}},t+' ('+LD.faNum(inbox[v].length)+')')),
           mode==='covered'&&inbox.covered.length?h('button.btn',{type:'button',onclick:()=>mark(inbox.covered.slice(),'archive')},'بایگانی همه موارد تطبیق‌یافته'):null);
         const q=LD.normalize(search.value||'');
         const shown=inbox[mode].filter(i=>!q||LD.normalize([label(i),...i.reasons.map(r=>r.label)].join(' ')).includes(q));
         list.replaceChildren(...(shown.length?shown.map(i=>h('article.review-item',
-          h('div.review-heading',h('h3',label(i)),ui.badge(mode==='archived'?'بایگانی‌شده':mode==='covered'?'تطبیق‌یافته':i.reviewStatus==='seen'?'مشاهده‌شده؛ باز':LD.faNum(i.reasons.length)+' مورد',mode==='active'?'warn':'good')),
+          h('div.review-heading',h('h3',label(i)),ui.badge(mode==='archived'?'بایگانی‌شده':mode==='covered'?'تطبیق‌یافته':mode==='reference'?'دارای مرجع؛ دفتر قدیمی':i.reviewStatus==='seen'?'مشاهده‌شده؛ باز':LD.faNum(i.reasons.length)+' مورد',mode==='active'||mode==='reference'?'warn':'good')),
           i.reviewDate?h('p.small.muted','آخرین ثبت وضعیت: '+J.fmt(i.reviewDate.slice(0,10))):null,
           h('ul.review-reasons',i.reasons.map(r=>h('li',
             h('div',r.label),
@@ -660,7 +661,9 @@
             r.type==='warehouse'?h('div.small.muted','تاریخ مالی: '+(r.financialIn?J.fmt(r.financialIn):'نامشخص')+' / '+(r.financialOut?J.fmt(r.financialOut):'بدون خروج کامل')+'؛ گزارش انبار: '+(r.physicalIn?J.fmt(r.physicalIn):'نامشخص')+' / '+(r.physicalOut?J.fmt(r.physicalOut):'بدون خروج کامل')):null,
             mode==='active'&&r.type==='warehouse'?h('button.btn.sm',{onclick:()=>ack(r)},'تأیید رسیدگی'):null,
             mode==='active'&&r.lotId?h('button.btn.sm',{onclick:()=>{const l=LD.db.get('csLots',r.lotId);if(l)openLot(l);}},'مشاهده محموله'):null))),
-          mode!=='active'?h('div.btn-row',h('button.btn.sm',{type:'button',onclick:()=>mark([i],mode==='covered'?'archive':'restore')},mode==='covered'?'بررسی شد؛ بایگانی':'بازگرداندن به سوابق تطبیق‌یافته')):h('div.btn-row',
+          mode==='reference'?h('div.btn-row',
+            i.group?h('button.btn.sm',{type:'button',onclick:()=>LD.pages.coldstore.contractStatement(i.group.key)},'صورت‌حساب دفتر قدیمی'):null,
+            h('button.btn.sm',{type:'button',onclick:()=>{sessionStorage.setItem('ld.cstab','codes');LD.router.go('coldstore');}},'گزارش کد محصول')):mode!=='active'?h('div.btn-row',h('button.btn.sm',{type:'button',onclick:()=>mark([i],mode==='covered'?'archive':'restore')},mode==='covered'?'بررسی شد؛ بایگانی':'بازگرداندن به سوابق تطبیق‌یافته')):h('div.btn-row',
             C&&i.reviewStatus!=='seen'?h('button.btn.sm',{type:'button',onclick:()=>mark([i],'seen')},'مشاهده شد (باز بماند)'):null,
             ...i.lotIds.map(id=>LD.db.get('csLots',id)).filter(Boolean).map(l=>h('button.btn.sm.primary',{onclick:()=>reviewLotBoxes(l)},(l.basis==='carton'?'ویرایش جعبه و مبنای کرایه':'اصلاح تعداد جعبه')+(l.partition?' — کد '+LD.faNum(l.partition):''))),
             i.group?h('button.btn.sm',{onclick:()=>LD.pages.coldstore.contractStatement(i.group.key)},'صورت‌حساب قرارداد'):null,
@@ -673,7 +676,7 @@
       search.addEventListener('input',draw);
       el.append(h('div.review-summary',h('div',summary,h('p.small.muted','قراردادهای ناقص و مغایرت‌های انبار و مالی؛ جدا از هشدار وصول حق‌الحفاظ.')),h('button.btn',{onclick:()=>LD.router.go('coldstore')},'بازگشت به سردخانه')),
         filters,h('div.toolbar',search),
-        h('p.small.muted','فقط اعلان‌های تکراریِ تطبیق‌یافته از شمارش خارج می‌شوند. بایگانی، هیچ مبلغ، موجودی یا تسویه‌ای را تغییر نمی‌دهد؛ موارد باز و هشدار مطالبات همچنان پیگیری می‌شوند.'),list);
+        sourceNote,list);
       draw();
     }
   };
