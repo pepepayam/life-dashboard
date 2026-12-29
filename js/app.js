@@ -231,7 +231,7 @@ LD.app = (() => {
       badge.textContent=LD.faNum(count);badge.hidden=count===0;
       button.classList.toggle('has-review',count>0);
       const title='نیازمند رسیدگی — '+LD.faNum(count)+' مورد';
-      button.setAttribute('aria-label',title);button.title=title+(split?.reference.length?' · دفتر قدیمی دارای مرجع: '+LD.faNum(split.reference.length):'');
+      button.setAttribute('aria-label',title);button.title=title+(split?.inactive?.length?' · منبع غیرفعال: '+LD.faNum(split.inactive.length):'')+(split?.reference.length?' · دفتر قدیمی دارای مرجع: '+LD.faNum(split.reference.length):'');
     }catch(e){
       badge.textContent='؟';badge.hidden=false;button.classList.add('has-review');
       button.setAttribute('aria-label','نیازمند رسیدگی — خطا در شمارش');

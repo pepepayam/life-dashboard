@@ -245,9 +245,66 @@ LD.coldstore = (() => {
   }
   // The accounting snapshot is an operational source, not a settlement of the
   // old ledger. Archive only duplicate alerts for unpriced historical imports.
-  function splitLegacyReviews(items=F.coldstoreReviewItems()){
-    const active=[],covered=[],reference=[],cache=new Map(),snap=data().settings.csAccountingSnapshot;
+  // A reversible source selection, not a settlement or deletion. Scope is
+  // limited to a complete current-season report and frozen legacy notices.
+  function reportContext(){
+    const snap=data().settings.csAccountingSnapshot,year=currentYear();
+    if(!snap?.productCodes||Number(snap.year)!==year||
+      !F.validDate(snap.stockDate)||snap.stockDate>LD.todayISO()||
+      !F.validDate(snap.receiptDate)||snap.receiptDate>snap.stockDate||
+      !F.validDate(snap.receiptFrom)||snap.receiptFrom>snap.receiptDate||snap.receiptFrom>J.toISO(year,7,1))return null;
+    const a=accounts(year);
+    if(a.kind!=='accounting'||!a.rows.length||a.unresolved.length)return null;
+    return {year,snap,rows:a.rows};
+  }
+  function sourceMode(ctx=reportContext()){
+    const m=ctx&&data().settings[field('sourceMode',ctx.year)];
+    return m?.enabled===true&&Array.isArray(m.notices)?m:null;
+  }
+  function legacyFingerprint(i){
+    const g=i.group;
+    const lots=(i.lotIds||[]).map(id=>LD.db.get('csLots',id)).filter(Boolean)
+      .sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+    return JSON.stringify([i.key,i.date,i.reasons,lots,g?.paid,g?.unallocated,g?.manualFee]);
+  }
+  function reportOnlyCandidate(i,ctx,flows,people){
+    if(!ctx)return false;
+    if(i.key==='import-issue')return i.reasons.every(r=>r.type==='import');
+    const g=i.group,{year,snap,rows}=ctx;
+    if(!g||g.year!==year||g.legacy||g.unallocated||g.paid!==0||g.manualFee!==null||
+      !i.reasons.every(r=>['fee','weight'].includes(r.type)))return false;
+    const owner=norm(personName(g.personId)),contract=code(g.code);
+    if(!owner||!contract||!g.lots.length||people.filter(p=>norm(p.name)===owner).length!==1)return false;
+    if(flows.some(t=>t.unitId==='coldstore'&&t.personId===g.personId&&
+      (!F.validDate(t.date)||t.date>=J.toISO(year,6,1))))return false;
+    const parts=new Set();
+    for(const l of g.lots){
+      const part=code(l.partition);
+      if(!part||parts.has(part)||l.collectionFee||l.importKey!==l.code+'/'+l.partition||
+        Number(l.importSeason??year)!==year||!F.validDate(l.reportDate)||l.reportDate>snap.stockDate||
+        !F.validDate(l.inDate)||l.inDate>snap.stockDate||
+        l.outDate&&(!F.validDate(l.outDate)||l.outDate>snap.stockDate)||
+        l.warehouseStock&&(!F.validDate(l.warehouseStock.date)||l.warehouseStock.date>snap.stockDate))return false;
+      const match=rows.filter(r=>r.code===part&&norm(r.name)===owner&&r.contracts.length===1&&code(r.contracts[0])===contract);
+      if(match.length!==1||match[0].review||match[0].reserved)return false;
+      parts.add(part);
+    }
+    const reportParts=rows.filter(r=>norm(r.name)===owner&&r.contracts.some(c=>code(c)===contract));
+    return reportParts.length===parts.size&&reportParts.every(r=>parts.has(r.code));
+  }
+  function setReportOnly(enabled){
+    const year=currentYear(),ctx=reportContext();
+    if(enabled&&!ctx)return 'گزارش کامل فصل جاری برای انتخاب مرجع لازم است';
     const flows=F.flows(),people=LD.db.list('people');
+    const notices=enabled?F.coldstoreReviewItems().filter(i=>reportOnlyCandidate(i,ctx,flows,people))
+      .map(i=>({key:i.key,fingerprint:legacyFingerprint(i)})):[];
+    LD.db.setSettings({[field('sourceMode',year)]:{enabled:!!enabled,notices,updatedAt:LD.now()}});
+    return null;
+  }
+  function splitLegacyReviews(items=F.coldstoreReviewItems()){
+    const active=[],covered=[],reference=[],inactive=[],cache=new Map(),snap=data().settings.csAccountingSnapshot;
+    const flows=F.flows(),people=LD.db.list('people');
+    const ctx=reportContext(),mode=sourceMode(ctx),frozen=new Map((mode?.notices||[]).map(n=>[n.key,n.fingerprint]));
     // Identity coverage and exact historical reconciliation are different.
     // A reference-backed old ledger is NOT a reconciled or settled ledger.
     function coverage(i){
@@ -299,17 +356,18 @@ LD.coldstore = (() => {
       return exact?'covered':'reference';
     }
     for(const i of items){
+      if(frozen.get(i.key)===legacyFingerprint(i)&&reportOnlyCandidate(i,ctx,flows,people)){inactive.push(i);continue;}
       const kind=i.reasons.every(r=>r.type==='fee'||r.type==='weight')&&coverage(i);
       if(kind==='covered')covered.push(i);
       else if(kind==='reference')reference.push(i);
       else active.push(i);
     }
-    return {active,covered,reference};
+    return {active,covered,reference,inactive};
   }
   // Review marks are view metadata only. An archive mark cannot exclude an
   // active warning; eligibility is always computed again from actual evidence.
   function reviewInbox(){
-    const {active,covered,reference}=splitLegacyReviews(),snap=data().settings.csAccountingSnapshot,marks=data().settings;
+    const {active,covered,reference,inactive}=splitLegacyReviews(),snap=data().settings.csAccountingSnapshot,marks=data().settings;
     let reportRows;
     function decorate(i,isCovered){
       const lots=(i.lotIds||[]).map(id=>LD.db.get('csLots',id)).filter(Boolean).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
@@ -329,7 +387,7 @@ LD.coldstore = (() => {
       return {...i,reviewFingerprint:fingerprint,reviewStatus:status,reviewDate:status?mark.updatedAt:null};
     }
     const a=active.map(i=>decorate(i,false)),c=covered.map(i=>decorate(i,true));
-    return {active:a,covered:c.filter(i=>i.reviewStatus!=='archive'),archived:c.filter(i=>i.reviewStatus==='archive'),reference:reference.map(i=>decorate(i,false))};
+    return {active:a,covered:c.filter(i=>i.reviewStatus!=='archive'),archived:c.filter(i=>i.reviewStatus==='archive'),reference:reference.map(i=>decorate(i,false)),inactive:inactive.map(i=>decorate(i,false))};
   }
   // All-or-nothing: validate the complete selection against current state,
   // including after a sync or a confirmation dialog; do not write stale marks.
@@ -386,5 +444,5 @@ LD.coldstore = (() => {
     write('allocation',JSON.stringify([r.key,t.src||'report',t.id]),{key:r.key,name:r.name,fingerprint:receiptFingerprint(t),allocation});return null;
   }
   function voidCharge(id){const r=records('charge').find(x=>x.id===id);if(r&&!r.void)write('charge',id,{...r,void:true});}
-  return {currentYear,code,key,records,source,reconcileCodes,legacyCodes,kgDays,accounts,reservations,saveReservation,saveTerms,saveCharge,voidCharge,allocateReceipt,saveProfile,saveBoxes,field,splitLegacyReviews,reviewInbox,markReviews};
+  return {currentYear,code,key,records,source,reconcileCodes,legacyCodes,kgDays,accounts,reservations,saveReservation,saveTerms,saveCharge,voidCharge,allocateReceipt,saveProfile,saveBoxes,field,splitLegacyReviews,reviewInbox,markReviews,sourceMode,setReportOnly};
 })();

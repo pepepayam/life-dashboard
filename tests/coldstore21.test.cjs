@@ -244,4 +244,31 @@ test('realistic-size legacy ledger with rate and label differences remains inspe
  const before=JSON.stringify(d),split=C.splitLegacyReviews();
  assert.equal(split.reference.length,129);assert.equal(split.active.length,1);assert.equal(split.covered.length,0);
  assert.equal(C.accounts(year).rows.filter(r=>r.alert).length,141);assert.equal(JSON.stringify(d),before);
+ const financial=()=>JSON.stringify([d.csLots,d.transactions,d.settings.csAccountingSnapshot,d.settings.csWarehouseImportIssue]);
+ const original=financial();
+ assert.equal(C.setReportOnly(true),null);assert.ok(C.sourceMode());
+ assert.equal(C.reviewInbox().inactive.length,130);assert.equal(C.reviewInbox().active.length,0);
+ assert.equal(C.accounts(year).rows.filter(r=>r.alert).length,141);assert.equal(financial(),original);
+ assert.notEqual(C.markReviews(C.reviewInbox().inactive,'archive'),null);
+ assert.equal(C.setReportOnly(false),null);assert.equal(C.sourceMode(),null);
+ assert.equal(C.reviewInbox().active.length,1);assert.equal(C.reviewInbox().reference.length,129);assert.equal(financial(),original);
+});
+
+test('report-only source selection does not suppress changed notices or independent errors',()=>{
+ for(const mutate of [
+  f=>{f.d.transactions.push({id:'manual',type:'income',unitId:'coldstore',personId:'p',amount:500,date:'2026-10-04'});},
+  f=>{f.d.csLots[0].reportDate='2026-10-04';},
+  f=>{f.d.settings.csAccountingSnapshot.productCodes.rows[0].name='دیگر';},
+  f=>{f.d.settings.csAccountingSnapshot.productCodes.rows.pop();},
+  f=>{f.d.csLots[0].warehouseMissing={date:'2026-10-04'};},
+  f=>{f.d.csLots[0].cartons=9;},
+ ]){
+  const f=duplicateReviewFixture();f.d.csLots[0].stockOnly=false;f.d.csLots[0].rate=100;
+  assert.equal(f.C.setReportOnly(true),null);assert.equal(f.C.reviewInbox().inactive.length,1);
+  mutate(f);assert.equal(f.C.reviewInbox().inactive.length,0);
+ }
+ const f=duplicateReviewFixture();f.d.settings.csWarehouseImportIssue={date:'2026-10-04',message:'old'};
+ assert.equal(f.C.setReportOnly(true),null);assert.equal(f.C.reviewInbox().inactive.length,2);
+ f.d.settings.csWarehouseImportIssue.message='new';assert.ok(f.C.reviewInbox().active.some(i=>i.key==='import-issue'));
+ f.d.settings.csAccountingSnapshot.receiptFrom=null;assert.equal(f.C.sourceMode(),null);assert.notEqual(f.C.setReportOnly(true),null);
 });

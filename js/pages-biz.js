@@ -172,19 +172,22 @@
     },
     render(el) {
       const snapshot=LD.state.data.settings.csAccountingSnapshot;
-      const tab = sessionStorage.getItem('ld.cstab') || (LD.coldstoreUI?'codes':snapshot?'accounting':'stock');
+      const reportOnly=!!LD.coldstore?.sourceMode();
+      const requestedTab=sessionStorage.getItem('ld.cstab') || (LD.coldstoreUI?'codes':snapshot?'accounting':'stock');
+      const tab=reportOnly&&!['codes','reservations','growers','accounting'].includes(requestedTab)?'codes':requestedTab;
       const lots = LD.db.list('csLots'), active = F.activeLots();
       const separate=lots.filter(l=>l.warehouseStock);
       const accounts=F.contractAccounts(), totals=F.contractTotals(accounts);
       const t = J.toJalali(LD.todayISO()), [mf, mt] = J.monthRange(t.jy, t.jm);
       const p = F.pnl({ from: mf, to: mt, unitId: 'coldstore' });
       el.append(
-        h('div.toolbar.coldstore-toolbar', h('div.seg', [...(LD.coldstoreUI?[['codes','کدهای محصول'],['reservations','رزرو ظرفیت'],['growers','پرونده باغداران']]:[]),['stock', 'موجودی فعلی'], ['all', 'همه محموله‌ها'], ['contracts','صورت‌حساب قراردادها'], ['accounting','مطالبات حسابداری'], ['customers', 'مشتریان و مطالبات']].map(([k, l]) => h('button' + (tab === k ? '.on' : ''), { onclick: () => { sessionStorage.setItem('ld.cstab', k); LD.router.refresh(); } }, l))),
-          h('span.spacer'), h('button.btn', { onclick: importAccounting }, 'تطبیق دریافت و انبار'), h('button.btn', { onclick: importReport }, ui.icon('list', 16), ' ورود آمار نرم‌افزار سردخانه'),
+        h('div.toolbar.coldstore-toolbar', h('div.seg', [...(LD.coldstoreUI?[['codes','کدهای محصول'],['reservations','رزرو ظرفیت'],['growers','پرونده باغداران']]:[]),['stock', 'موجودی فعلی'], ['all', 'همه محموله‌ها'], ['contracts','صورت‌حساب قراردادها'], ['accounting','مطالبات حسابداری'], ['customers', 'مشتریان و مطالبات']].filter(([k])=>!reportOnly||['codes','reservations','growers','accounting'].includes(k)).map(([k, l]) => h('button' + (tab === k ? '.on' : ''), { onclick: () => { sessionStorage.setItem('ld.cstab', k); LD.router.refresh(); } }, l))),
+          h('span.spacer'), h('button.btn', { onclick: importAccounting }, 'تطبیق دریافت و انبار'), !reportOnly?h('button.btn', { onclick: importReport }, ui.icon('list', 16), ' ورود آمار نرم‌افزار سردخانه'):null,
           h('button.btn', { onclick: () => roomSettings() }, 'اتاق‌ها و نرخ پیش‌فرض'),
           h('button.btn', { onclick: () => tariffSettings() }, 'تعرفه‌های سالانه'),
           h('button.btn', { onclick: () => LD.pages.people.edit({ role: 'customer' }) }, '+ مشتری'),
-          h('button.btn.primary', { onclick: () => lotPage.edit() }, ui.icon('plus', 16), ' ورود محموله')),
+          !reportOnly?h('button.btn.primary', { onclick: () => lotPage.edit() }, ui.icon('plus', 16), ' ورود محموله'):null),
+        reportOnly?h('div.hint-box','مرجع عملیاتی فصل جاری: گزارش حسابداری. دفتر داخلی قدیمی محفوظ و غیرفعال است. ',h('button.btn.sm',{onclick:()=>LD.router.go('coldstore-review')},'مدیریت منبع اطلاعات')):null,
         !['accounting','codes','reservations','growers'].includes(tab)&&snapshot?h('p.small.muted','دفتر داخلی داشبورد — برای مطالبات واقعی گزارش حسابداری، تب مطالبات حسابداری را باز کنید.'):null,
         !['accounting','codes','reservations','growers'].includes(tab)&&separate.length?h('p.warn',LD.faNum(separate.length)+' محموله دارای موجودی مستقل از اطلاعات مالی است؛ مطالبات قبلی بدون تغییر نگه داشته شده و باید تطبیق داده شوند.'):null,
         !['accounting','codes','reservations','growers'].includes(tab)&&lots.some(l=>F.lotFee(l).invalid)?h('p.warn','کرایه برخی محموله‌های دوره‌ای نیازمند تطبیق است و در مطالبات منظور نشده.'):null,
@@ -623,7 +626,7 @@
       if(codeUI?.reviewCount())el.append(ui.card('رسیدگی به گزارش کد محصول',h('div',h('p',LD.faNum(codeUI.reviewCount())+' مورد در گزارش کد محصول'),
         ui.table({rows:codeRows,empty:'موارد بدون کد یکتا را در گزارش بررسی کنید',cols:[{label:'کد محصول',get:r=>LD.faNum(r.code)},{label:'فصل',get:r=>LD.faNum(r.year)},{label:'باغدار',get:r=>r.name},{label:'علت',get:r=>[r.boxReview?'تعداد جعبه نامشخص یا اصلاح نیازمند بازبینی':'',...r.issues,r.unknownPaid?'دریافت بدون تفکیک':'',r.fee===null&&!r.reserved?'تعرفه نیازمند تطبیق':''].filter(Boolean).join('؛ ')||'تطبیق گزارش مالی'},{label:'',get:r=>h('div.btn-row',h('button.btn.sm.primary',{disabled:!codeUI.canEditBoxes(r),onclick:()=>codeUI.boxesForm(r)},'اصلاح تعداد جعبه'),h('button.btn.sm',{onclick:()=>codeUI.editCode(r)},'ویرایش کد محصول'))}]})),h('button.btn',{onclick:()=>{sessionStorage.setItem('ld.cstab','codes');LD.router.go('coldstore');}},'مشاهده کدهای محصول')));
       const C=LD.coldstore;
-      let inbox=C?.reviewInbox()||{active:F.coldstoreReviewItems(),covered:[],archived:[],reference:[]}, mode='active';
+      let inbox=C?.reviewInbox()||{active:F.coldstoreReviewItems(),covered:[],archived:[],reference:[],inactive:[]}, mode='active';
       const search=h('input.search',{type:'search',placeholder:'نام مشتری، قرارداد یا نوع مغایرت…','aria-label':'جستجوی موارد رسیدگی'});
       const list=h('div.review-list');
       const label=i=>i.key==='import-issue'?'آخرین ورود ناموفق گزارش انبار':[
@@ -636,6 +639,12 @@
         LD.router.refresh();
       };
       const filters=h('div.toolbar.review-filters'), summary=h('h2'), sourceNote=h('p.small.muted');
+      const sourceControl=h('div.hint-box');
+      const changeSource=async enabled=>{
+        if(!C||!(await ui.confirm(enabled?'گزارش حسابداری مرجع عملیاتی شود؟ اعلان‌های قدیمی مشخص‌شده از شمارش خارج می‌شوند؛ اطلاعات، مطالبات و هشدارهای وصول حذف نمی‌شوند.':'دفتر قدیمی و اعلان‌های آن دوباره قابل مشاهده شوند؟','مدیریت مرجع اطلاعات',false)))return;
+        try{const error=C.setReportOnly(enabled);if(error){LD.toast(error,'warn');return;}LD.toast(enabled?'دفتر قدیمی غیرفعال شد':'دفتر قدیمی بازگردانده شد');LD.refreshReviewBadge?.();LD.router.refresh();}
+        catch(e){LD.toast('تغییر منبع ناموفق بود','warn');}
+      };
       const mark=async (items,action)=>{
         if(!C)return;
         if(action==='archive'&&items.length>1&&!(await ui.confirm('همه '+LD.faNum(items.length)+' اعلان تطبیق‌یافته بایگانی شوند؟ هیچ مغایرت باز، هشدار مطالبات یا اطلاعات مالی تغییر نمی‌کند.','بایگانی همه',false)))return;
@@ -647,13 +656,16 @@
       };
       const draw=()=>{
         summary.textContent=LD.faNum(inbox.active.length)+' مورد باز دفتر داخلی';
-        sourceNote.textContent=mode==='reference'?'این پرونده‌های وارداتی قدیمی در گزارش حسابداری جدید مرجع مشخص دارند، اما مبالغ و موجودی دفتر قدیمی لزوماً تطبیق یا تسویه نشده‌اند. برای وصول از گزارش کد محصول استفاده کنید؛ سوابق قدیمی محفوظ‌اند.':'فقط اعلان‌های تطبیق‌یافته یا دارای مرجع حسابداری جدا می‌شوند؛ بایگانی، هیچ مبلغ، موجودی یا تسویه‌ای را تغییر نمی‌دهد. موارد فاقد مرجع یا دارای مغایرت مستقل همچنان باز هستند.';
-        filters.replaceChildren(...[['active','باز'],['reference','دفتر قدیمی دارای مرجع'],['covered','سوابق تطبیق‌یافته'],['archived','بایگانی']].map(([v,t])=>h('button.btn'+(mode===v?'.primary':''),{type:'button','aria-pressed':String(mode===v),onclick:()=>{mode=v;draw();}},t+' ('+LD.faNum(inbox[v].length)+')')),
+        const reportOnly=!!C?.sourceMode();
+        sourceControl.replaceChildren(h('p',reportOnly?'مرجع عملیاتی: گزارش حسابداری؛ دفتر قدیمی غیرفعال است.':'دفتر داخلی هنوز در دسترس است. می‌توانید گزارش حسابداری را تنها مرجع عملیاتی فصل جاری قرار دهید.'),
+          h('button.btn',{onclick:()=>changeSource(!reportOnly)},reportOnly?'بازگرداندن دفتر قدیمی':'غیرفعال‌کردن دفتر قدیمی'));
+        sourceNote.textContent=mode==='inactive'?'سوابق منبع غیرفعال؛ نه تسویه شده و نه حذف شده‌اند. تغییر اطلاعات یا از دست رفتن مرجع معتبر، اعلان را دوباره باز می‌کند.':mode==='reference'?'این پرونده‌های وارداتی قدیمی در گزارش حسابداری جدید مرجع مشخص دارند، اما مبالغ و موجودی دفتر قدیمی لزوماً تطبیق یا تسویه نشده‌اند. برای وصول از گزارش کد محصول استفاده کنید؛ سوابق قدیمی محفوظ‌اند.':'فقط اعلان‌های تطبیق‌یافته یا دارای مرجع حسابداری جدا می‌شوند؛ بایگانی، هیچ مبلغ، موجودی یا تسویه‌ای را تغییر نمی‌دهد. موارد فاقد مرجع یا دارای مغایرت مستقل همچنان باز هستند.';
+        filters.replaceChildren(...[['active','باز'],['inactive','منبع غیرفعال'],['reference','دفتر قدیمی دارای مرجع'],['covered','سوابق تطبیق‌یافته'],['archived','بایگانی']].map(([v,t])=>h('button.btn'+(mode===v?'.primary':''),{type:'button','aria-pressed':String(mode===v),onclick:()=>{mode=v;draw();}},t+' ('+LD.faNum(inbox[v].length)+')')),
           mode==='covered'&&inbox.covered.length?h('button.btn',{type:'button',onclick:()=>mark(inbox.covered.slice(),'archive')},'بایگانی همه موارد تطبیق‌یافته'):null);
         const q=LD.normalize(search.value||'');
         const shown=inbox[mode].filter(i=>!q||LD.normalize([label(i),...i.reasons.map(r=>r.label)].join(' ')).includes(q));
         list.replaceChildren(...(shown.length?shown.map(i=>h('article.review-item',
-          h('div.review-heading',h('h3',label(i)),ui.badge(mode==='archived'?'بایگانی‌شده':mode==='covered'?'تطبیق‌یافته':mode==='reference'?'دارای مرجع؛ دفتر قدیمی':i.reviewStatus==='seen'?'مشاهده‌شده؛ باز':LD.faNum(i.reasons.length)+' مورد',mode==='active'||mode==='reference'?'warn':'good')),
+          h('div.review-heading',h('h3',label(i)),ui.badge(mode==='inactive'?'منبع قدیمی غیرفعال':mode==='archived'?'بایگانی‌شده':mode==='covered'?'تطبیق‌یافته':mode==='reference'?'دارای مرجع؛ دفتر قدیمی':i.reviewStatus==='seen'?'مشاهده‌شده؛ باز':LD.faNum(i.reasons.length)+' مورد',mode==='active'||mode==='reference'||mode==='inactive'?'warn':'good')),
           i.reviewDate?h('p.small.muted','آخرین ثبت وضعیت: '+J.fmt(i.reviewDate.slice(0,10))):null,
           h('ul.review-reasons',i.reasons.map(r=>h('li',
             h('div',r.label),
@@ -661,7 +673,7 @@
             r.type==='warehouse'?h('div.small.muted','تاریخ مالی: '+(r.financialIn?J.fmt(r.financialIn):'نامشخص')+' / '+(r.financialOut?J.fmt(r.financialOut):'بدون خروج کامل')+'؛ گزارش انبار: '+(r.physicalIn?J.fmt(r.physicalIn):'نامشخص')+' / '+(r.physicalOut?J.fmt(r.physicalOut):'بدون خروج کامل')):null,
             mode==='active'&&r.type==='warehouse'?h('button.btn.sm',{onclick:()=>ack(r)},'تأیید رسیدگی'):null,
             mode==='active'&&r.lotId?h('button.btn.sm',{onclick:()=>{const l=LD.db.get('csLots',r.lotId);if(l)openLot(l);}},'مشاهده محموله'):null))),
-          mode==='reference'?h('div.btn-row',
+          mode==='inactive'?null:mode==='reference'?h('div.btn-row',
             i.group?h('button.btn.sm',{type:'button',onclick:()=>LD.pages.coldstore.contractStatement(i.group.key)},'صورت‌حساب دفتر قدیمی'):null,
             h('button.btn.sm',{type:'button',onclick:()=>{sessionStorage.setItem('ld.cstab','codes');LD.router.go('coldstore');}},'گزارش کد محصول')):mode!=='active'?h('div.btn-row',h('button.btn.sm',{type:'button',onclick:()=>mark([i],mode==='covered'?'archive':'restore')},mode==='covered'?'بررسی شد؛ بایگانی':'بازگرداندن به سوابق تطبیق‌یافته')):h('div.btn-row',
             C&&i.reviewStatus!=='seen'?h('button.btn.sm',{type:'button',onclick:()=>mark([i],'seen')},'مشاهده شد (باز بماند)'):null,
@@ -675,7 +687,7 @@
       };
       search.addEventListener('input',draw);
       el.append(h('div.review-summary',h('div',summary,h('p.small.muted','قراردادهای ناقص و مغایرت‌های انبار و مالی؛ جدا از هشدار وصول حق‌الحفاظ.')),h('button.btn',{onclick:()=>LD.router.go('coldstore')},'بازگشت به سردخانه')),
-        filters,h('div.toolbar',search),
+        sourceControl,filters,h('div.toolbar',search),
         sourceNote,list);
       draw();
     }

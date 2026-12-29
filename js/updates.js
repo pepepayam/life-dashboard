@@ -1,7 +1,7 @@
 /* PWA release lifecycle: never reload a live session without an explicit click. */
 'use strict';
 LD.updates = (() => {
-  const version = '۲۵';
+  const version = '۲۶';
   // Report the code actually loaded in this tab, not the waiting worker.
   const tabTitle = page => 'نسخه '+version+' | داشبورد زندگی'+(page&&page!=='داشبورد'?' — '+page:'');
   let registration, started=false, ready=false, switched=false, applying=false, lastCheck=0, checkJob, previous, finishActivation;

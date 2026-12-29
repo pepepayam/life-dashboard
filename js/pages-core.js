@@ -111,6 +111,7 @@ LD.pages = LD.router.pages;
         groups.some(g=>g.exceeded&&g.manualFee!==null&&!g.alert)?h('details',h('summary','قراردادهای تطبیق‌شده و پرداخت کامل'),groups.filter(g=>g.exceeded&&g.manualFee!==null&&!g.alert).map(g=>h('div.collection-row',h('p',label(g)+' — '+LD.money(g.fee)+' تومان'),h('button.btn.sm',{onclick:()=>verify(g)},'بازبینی مبلغ کامل')))):null,
         unknown.length?h('p.small.muted',LD.faNum(unknown.length)+' قرارداد با وزن نامشخص یا ناسازگار؛ درصد خروج قابل محاسبه نیست.'):null,
         h('a.link',{href:'#/coldstore'},'مشاهده سردخانه')));
+    if(snapshot&&LD.coldstore?.sourceMode())return h('div',snapshot,h('div.hint-box','دفتر داخلی قدیمی غیرفعال است. ',h('button.btn.sm',{onclick:()=>LD.router.go('coldstore-review')},'مدیریت منبع اطلاعات')));
     return h('div',snapshot,snapshot?h('details.audit-panel',h('summary','دفتر داخلی داشبورد (جدا از گزارش حسابداری)'),internal):internal);
   };
 
